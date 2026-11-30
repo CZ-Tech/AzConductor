@@ -314,8 +314,6 @@ export class MockRobotServer {
   readonly requests: RecordedRequest[] = [];
   /** Commands accepted by `POST /commands/run`, oldest first. */
   readonly commandRuns: { name: string; args: string[] }[] = [];
-  /** Last accepted browser gamepad frame, for assertions. */
-  lastPad: { seq: number; lx: number; ly: number; rx: number; ry: number } | null = null;
   /** Raw targets of all `GET /events` requests that were accepted (200). */
   readonly openedEventTargets: string[] = [];
 
@@ -794,10 +792,6 @@ export class MockRobotServer {
       if (method !== 'POST') return methodNotAllowed();
       return this.handleCommandRun(ctx);
     }
-    if (path === `${PREFIX}/pad`) {
-      if (method !== 'POST') return methodNotAllowed();
-      return this.handlePad(ctx);
-    }
     if (path === `${PREFIX}/tuning`) {
       if (method === 'GET') return json(200, this.tuningJson());
       if (method !== 'PATCH') return methodNotAllowed();
@@ -943,41 +937,6 @@ export class MockRobotServer {
         break;
     }
     this.sendJson(res, 202, `{"accepted":true,"action":"${action}","name":${JSON.stringify(name)}}`, record);
-  }
-
-  /**
-   * `POST /api/v2/pad` — browser gamepad frame for the running command OpMode.
-   * Mirrors the firmware: only an armed (command-capable, RUNNING) OpMode accepts frames.
-   */
-  private handlePad(ctx: Ctx): void {
-    const { res, record } = ctx;
-    const active = this.opModeList.find((o) => o.name === this.opSnap.activeName);
-    if (this.opSnap.phase !== 'RUNNING' || !active?.commands) {
-      return this.sendJson(res, 409, '{"error":"pad_not_armed"}', record);
-    }
-
-    let body: Record<string, unknown>;
-    try { body = parseObject(ctx.body); } catch {
-      return this.sendJson(res, 400, '{"error":"invalid_pad"}', record);
-    }
-    const axis = (key: string): number | null => {
-      const value = body[key];
-      return typeof value === 'number' && Number.isFinite(value)
-        ? Math.max(-1, Math.min(1, value))
-        : null;
-    };
-    const lx = axis('lx');
-    const ly = axis('ly');
-    const rx = axis('rx');
-    const ry = axis('ry');
-    if (lx === null || ly === null || rx === null || ry === null) {
-      return this.sendJson(res, 400, '{"error":"invalid_pad"}', record);
-    }
-
-    const rawSeq = body['seq'];
-    const seq = typeof rawSeq === 'number' && Number.isFinite(rawSeq) ? Math.trunc(rawSeq) : 0;
-    this.lastPad = { seq, lx, ly, rx, ry };
-    this.sendEmpty(res, 204, record);
   }
 
   /**

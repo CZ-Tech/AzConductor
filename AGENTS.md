@@ -38,7 +38,6 @@ Node >= 22（见 `.nvmrc`）。
 - 所有"本地与远端是否相同"的比较用解析后的规范结构（`canonicalRoute`），不比较原始文本；可选字段缺省时省略，永不输出 `null`。
 - 机器人 Network V2 的线格式、状态码、CORS 要求以机器人侧代码为准；改动 `src/net` 要同步更新 mock 与测试。
 - 运行页指令试运行对应固件的 `POST /api/v2/commands/run`（`RobotApiRouter.handleCommandRun`，固件提交 b83b346）：只在 OpMode `RUNNING` 且该 OpMode 挂载了 `commandDispatcher` 时接受（目前仅 `RemoteCommand Test`，TeleOp）；校验顺序和错误码在 mock 的 `handleCommandRun` 里逐条移植。目录 `GET /commands` 的新固件提供 `signatures`、`acceptedArgCounts`、`hasUnifiedSignature`、`requiredParamCount` 和 `paramRequired`；连续且名称/类型前缀相同的签名合并显示必填/可选尾参，否则显式选择精确签名。`paramDefaults` 的 null 只代表无已知默认值，不能据此判断必填。新目录下发时省略未填写的可选尾参，只有中间空位存在显式默认值时才补值；不允许参数错位，也不推测无参重载的默认值。旧固件没有新元数据时仍由 `resolveArgs` 按 `paramDefaults` 补全，保留原行为。旧固件没有这个端点（404 `not_found`）。改固件接口时同步改 `RobotApiClient.runCommand`、mock 和 `src/core/commandArgs.ts`（校验规则对齐固件 `CommandArgs.convert`）。
-- 运行页“电脑手柄”对应固件 `POST /api/v2/pad`：浏览器读取 Gamepad API 四轴并以 25 Hz 发送 `{seq,lx,ly,rx,ry}`；固件 `GamepadStateStore` 只在 `RemoteCommand Test` RUNNING 时 arm，250 ms 新鲜窗口内覆盖 `gamepad1`，过期/停用/失焦/断连回退 DS；客户端停用时补发中性帧。改端点时同步 mock 的 `handlePad` 与 `RobotApiClient.sendPad`。
 - 部署：推送 `main` 触发 `.github/workflows/pages.yml`（`npm ci → test → build → deploy-pages`）。
 
 如用户无额外要求，请在改完后直接提交并推送。这可能需要提权，请提权运行

@@ -496,34 +496,6 @@ describe('manual command run (POST /api/v2/commands/run)', () => {
   });
 });
 
-describe('browser gamepad frames (POST /api/v2/pad)', () => {
-  async function runningPad() {
-    const s = await connected();
-    s.robot.setOpModes([{ name: 'Remote', group: 'Test', route: null, commands: true }, 'Auto A']);
-    ok(await s.client.initOpMode('Remote', s.robot.opModeRevision));
-    ok(await s.client.startOpMode('Remote', s.robot.opModeRevision));
-    return s;
-  }
-
-  it('posts four axes and records them while a command OpMode runs', async () => {
-    const { robot, client } = await runningPad();
-    const res = await client.sendPad({ seq: 3, lx: 0.5, ly: -0.75, rx: 0.25, ry: 0 });
-    expect(res.ok && res.status).toBe(204);
-
-    const req = robot.requests.at(-1);
-    expect(req?.url).toBe(`${robot.url}/api/v2/pad`);
-    expect(req?.headers[SESSION_HEADER.toLowerCase()]).toBe(robot.sessionToken);
-    expect(JSON.parse(req?.body ?? '')).toEqual({ seq: 3, lx: 0.5, ly: -0.75, rx: 0.25, ry: 0 });
-    expect(robot.lastPad).toEqual({ seq: 3, lx: 0.5, ly: -0.75, rx: 0.25, ry: 0 });
-  });
-
-  it('is rejected when no command OpMode is running', async () => {
-    const { client } = await connected();
-    const err = httpFail(await client.sendPad({ seq: 1, lx: 0, ly: 0, rx: 0, ry: 0 }));
-    expect([err.status, err.code]).toEqual([409, 'pad_not_armed']);
-  });
-});
-
 describe('op mode lifecycle', () => {
   it('uses revision-guarded v2 endpoints end to end', async () => {
     const { robot, client } = await connected();
