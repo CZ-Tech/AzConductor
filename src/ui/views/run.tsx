@@ -10,6 +10,7 @@ import { FieldSvg, PathCurve, RobotGlyph, px } from '../components/field';
 import { toast } from '../components/dialogs';
 import { openConnectionDialog } from '../components/connection';
 import { CommandPanel } from '../components/commandPanel';
+import { RemotePadPanel } from '../components/remotePad';
 import { IconPlay, IconStop, IconTerminal } from '../components/icons';
 import { describeApiError, isHttpError } from '../../net/transport';
 import { drawErrorChart, type ErrorSample } from '../chart';
@@ -199,6 +200,7 @@ export function RunView() {
             </div>
             {exec && <span class="chip">{S.run.execution[exec.state] ?? exec.state}</span>}
           </div>
+          <RemotePadPanel />
           {!connected && <div class="banner">{st.kind === 'connecting' ? S.run.connecting : S.run.notConnected} <button class="link" onClick={openConnectionDialog}>{S.connection.settings}</button></div>}
           {connected && opMode && !opMode.controllerAvailable && <div class="banner warn">{S.run.controlUnavailable}</div>}
           <div class="run-op">

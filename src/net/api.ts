@@ -1,5 +1,6 @@
 /** Network V2 REST client (port of RobotApiClient.kt). One method per Kotlin method. */
 import type { ControlNode } from '../core/node';
+import type { PadSample } from '../core/pad';
 import { encodeRobotRoute } from '../core/wire';
 import { validateRobotFrames } from '../core/contract';
 import {
@@ -235,6 +236,17 @@ export class RobotApiClient {
       await this.send('POST', '/api/v2/commands/run', { body: JSON.stringify({ name, args, expectedRevision }) }),
       decodeCommandRun,
     );
+  }
+
+  /**
+   * `POST /api/v2/pad` — one browser gamepad frame for the running OpMode.
+   *
+   * Fire-and-forget: the UI serializes frames and never retries. A lost frame is replaced by
+   * the next one, and the robot ignores input that is older than its 250 ms freshness window.
+   */
+  async sendPad(sample: PadSample): Promise<Result<void>> {
+    const r = await this.send('POST', '/api/v2/pad', { body: JSON.stringify(sample) });
+    return r.ok ? ok(undefined, r.status) : r;
   }
 
   /** `GET /api/v2/runtime` — latest runtime + pose snapshot (not in the Kotlin client). */
