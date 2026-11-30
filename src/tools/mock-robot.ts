@@ -13,7 +13,7 @@
  *   await robot.stop();
  *
  * Differences from the real robot, on purpose: the mock listens on loopback by default, a route
- * PUT body is stored verbatim (the real router does not validate it either), and opmode actions
+ * PUT body is stored verbatim after the firmware's route-envelope validation, and opmode actions
  * take effect synchronously (the real backend publishes the new phase a moment later).
  */
 import { randomBytes } from 'node:crypto';
@@ -21,7 +21,11 @@ import http from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 import { makeNode, type ControlNode } from '../core/node';
 import { RouteCore } from '../core/route';
-import { decodeRobotRoute, encodeRobotRoute } from '../core/wire';
+import { decodeRobotRoute, encodeRobotRoute, type RobotRouteV2 } from '../core/wire';
+import { unwrapRobotFrames } from '../core/routeFormat';
+
+type MockRouteInput = string | readonly ControlNode[] | readonly unknown[] | RobotRouteV2;
+import type { CommandParameterSignature, TelemetryFrame, TelemetryLine, TuningField, TuningValue } from '../net/models';
 
 // ---------------------------------------------------------------------------------------------
 // Public types
@@ -37,8 +41,32 @@ export interface MockOpMode {
   /** Like the firmware's `RemoteCommand Test` TeleOp: attaches the command dispatcher while RUNNING. */
   commands?: boolean;
 }
-/** `paramDefaults[i]` is the default text of parameter i (`null` = required); defaulted ones are trailing. */
-export interface MockCommand { name: string; paramNames: string[]; paramTypes: string[]; paramDefaults?: (string | null)[] }
+/** Legacy catalogs infer trailing optional arguments from defaults; new catalogs select exact signatures. */
+export interface MockCommand {
+  name: string;
+  paramNames: string[];
+  paramTypes: string[];
+  paramDefaults?: (string | null)[];
+  signatures?: CommandParameterSignature[];
+  acceptedArgCounts?: number[];
+  hasUnifiedSignature?: boolean;
+  requiredParamCount?: number | null;
+  paramRequired?: boolean[] | null;
+}
+
+function copyCommand(c: MockCommand): MockCommand {
+  return {
+    name: c.name, paramNames: [...c.paramNames], paramTypes: [...c.paramTypes],
+    paramDefaults: c.paramNames.map((_, i) => c.paramDefaults?.[i] ?? null),
+    ...(c.signatures !== undefined ? { signatures: c.signatures.map((s) => ({
+      paramNames: [...s.paramNames], paramTypes: [...s.paramTypes], paramDefaults: [...s.paramDefaults],
+    })) } : {}),
+    ...(c.acceptedArgCounts !== undefined ? { acceptedArgCounts: [...c.acceptedArgCounts] } : {}),
+    ...(c.hasUnifiedSignature !== undefined ? { hasUnifiedSignature: c.hasUnifiedSignature } : {}),
+    ...(c.requiredParamCount !== undefined ? { requiredParamCount: c.requiredParamCount } : {}),
+    ...(c.paramRequired !== undefined ? { paramRequired: c.paramRequired === null ? null : [...c.paramRequired] } : {}),
+  };
+}
 export interface MockOpModeSnapshot {
   revision: number;
   controllerAvailable: boolean;
@@ -64,6 +92,8 @@ export interface MockRuntimeSnapshot {
 export interface MockRobotOptions {
   /** Bind address. Default `127.0.0.1`. */
   host?: string;
+  /** False reproduces older firmware without telemetry endpoint/events. Default true. */
+  telemetryEnabled?: boolean;
   /** Pose frames per second pushed on the event stream (and simulation tick rate). Default 60. */
   poseHz?: number;
   /** Session lease length. Default 10000 (the real robot uses 10000 and rejects < 1000). */
@@ -109,7 +139,7 @@ const MAX_BODY_BYTES = 2 * 1024 * 1024;
 /** HttpExchange.BROWSER_ACCESS_HEADERS (+ Vary). */
 const BROWSER_ACCESS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, PUT, POST, DELETE, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, PUT, PATCH, POST, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, X-Az-Session, If-Match, Last-Event-ID',
   'Access-Control-Expose-Headers': 'ETag, X-Route-Revision',
   'Access-Control-Allow-Private-Network': 'true',
@@ -253,9 +283,11 @@ interface StreamClient {
   token: string;
   timer: ReturnType<typeof setInterval> | null;
   lastPoseSeq: number;
+  lastTelemetrySeq: number;
   lastExecutionRevision: number;
   lastRouteRevision: number;
   lastCommandRevision: number;
+  lastTuningRevision: number;
   lastOpModeRevision: number;
   runtimeSent: boolean;
   lastOpModeActive: boolean;
@@ -306,14 +338,31 @@ export class MockRobotServer {
   private execSnap: MockExecutionSnapshot;
   private commandList: MockCommand[] = [];
   private commandRevision = 1;
+  private tuningRevision = 1;
+  private tuningFields: TuningField[] = [
+    { name: 'Auto.SAFE_BRAKE_DECEL', group: '自动驾驶', type: 'double', value: 30, defaultValue: 30 },
+    { name: 'Auto.BRAKE_REVERSE_POWER', group: '自动驾驶', type: 'double', value: 0.75, defaultValue: 0.75 },
+    { name: 'Auto.K_CROSS_P', group: '自动驾驶', type: 'double', value: 0.1, defaultValue: 0.1 },
+    { name: 'Auto.ARC_SAMPLES', group: '自动驾驶', type: 'int', value: 240, defaultValue: 240 },
+    { name: 'Auto.LOG_VERBOSE', group: '自动驾驶', type: 'boolean', value: false, defaultValue: false },
+  ];
   private runtime: MockRuntimeSnapshot = { seq: 0, tNanos: 0, opModeActive: false, opModeName: null, x: 0, y: 0, heading: 0 };
   private lastRequestId = 0;
   private run: ActiveRun | null = null;
   private streamsMuted = false;
+  private telemetryFrame: TelemetryFrame = { seq: 0, tNanos: 0, lines: [] };
+
+  /** Like TelemetryStore.publishFrame: latest value only, with an independent sequence. */
+  publishTelemetry(lines: TelemetryLine[], tNanos = Number(process.hrtime.bigint())): void {
+    this.telemetryFrame = JSON.parse(JSON.stringify({
+      seq: this.telemetryFrame.seq + 1, tNanos, lines,
+    })) as TelemetryFrame;
+  }
 
   // ---- infrastructure -----------------------------------------------------------------------
   private readonly opts: {
     host: string; poseHz: number; sessionTimeoutMs: number; heartbeatMs: number;
+    telemetryEnabled: boolean;
     runTimeScale: number; minRunMs: number; maxRunMs: number;
     initialExecutionState: MockExecutionState;
     log: ((line: string) => void) | undefined;
@@ -328,6 +377,7 @@ export class MockRobotServer {
   constructor(options: MockRobotOptions = {}) {
     this.opts = {
       host: options.host ?? '127.0.0.1',
+      telemetryEnabled: options.telemetryEnabled ?? true,
       poseHz: options.poseHz ?? 60,
       sessionTimeoutMs: options.sessionTimeoutMs ?? 10_000,
       heartbeatMs: options.heartbeatMs ?? 1000,
@@ -412,13 +462,13 @@ export class MockRobotServer {
   // ===========================================================================================
 
   /** Insert/overwrite a route without bumping its revision logic: it gets exactly `revision`. */
-  seedRoute(name: string, route: string | readonly ControlNode[] | readonly unknown[], revision = 1): void {
+  seedRoute(name: string, route: MockRouteInput, revision = 1): void {
     this.routeMap.set(name, { name, json: routeToJson(route), revision });
     this.routeChangeRevision++;
   }
 
   /** Simulate another computer writing the route: revision +1 (or 1 if new), change revision +1. */
-  mutateRemoteRoute(name: string, route: string | readonly ControlNode[] | readonly unknown[]): MockRouteEntry {
+  mutateRemoteRoute(name: string, route: MockRouteInput): MockRouteEntry {
     const cur = this.routeMap.get(name);
     const entry: MockRouteEntry = { name, json: routeToJson(route), revision: cur ? cur.revision + 1 : 1 };
     this.routeMap.set(name, entry);
@@ -501,14 +551,11 @@ export class MockRobotServer {
     this.execSnap = { state, requestId, subject, revision: this.execSnap.revision + 1 };
   }
 
-  get commands(): readonly MockCommand[] { return this.commandList; }
+  get commands(): readonly MockCommand[] { return this.commandList.map(copyCommand); }
 
   /** Replace the command catalog (revision +1, announced on the stream as `commands`). */
   setCommands(list: readonly MockCommand[]): void {
-    this.commandList = list.map((c) => ({
-      name: c.name, paramNames: [...c.paramNames], paramTypes: [...c.paramTypes],
-      paramDefaults: c.paramNames.map((_, i) => c.paramDefaults?.[i] ?? null),
-    }));
+    this.commandList = list.map(copyCommand);
     this.commandRevision++;
   }
   get commandsRevision(): number { return this.commandRevision; }
@@ -731,6 +778,10 @@ export class MockRobotServer {
       return this.handleRoute(ctx, path.slice(`${PREFIX}/routes/`.length));
     }
 
+    if (path === `${PREFIX}/telemetry` && this.opts.telemetryEnabled) {
+      if (method !== 'GET') return methodNotAllowed();
+      return json(200, JSON.stringify({ frame: this.telemetryFrame, logSeq: 0 }));
+    }
     if (path === `${PREFIX}/execution`) {
       if (method !== 'GET') return methodNotAllowed();
       return json(200, executionJson(this.execSnap));
@@ -746,6 +797,15 @@ export class MockRobotServer {
     if (path === `${PREFIX}/pad`) {
       if (method !== 'POST') return methodNotAllowed();
       return this.handlePad(ctx);
+    }
+    if (path === `${PREFIX}/tuning`) {
+      if (method === 'GET') return json(200, this.tuningJson());
+      if (method !== 'PATCH') return methodNotAllowed();
+      return this.handleTuning(ctx, false);
+    }
+    if (path === `${PREFIX}/tuning/reset`) {
+      if (method !== 'POST') return methodNotAllowed();
+      return this.handleTuning(ctx, true);
     }
     if (method === 'GET' && path === `${PREFIX}/runtime`) {
       return json(200, `{"runtime":${runtimeJson(this.runtime)},"pose":${poseJson(this.runtime)}}`);
@@ -801,6 +861,12 @@ export class MockRobotServer {
     if (method === 'PUT') {
       const expected = parseIfMatch(ctx.headers['if-match']);
       if (expected === null) return json(428, '{"error":"if_match_required"}');
+      try {
+        // The router checks only the envelope, not front-end model representability or geometry.
+        unwrapRobotFrames(JSON.parse(ctx.body));
+      } catch (e) {
+        return json(400, JSON.stringify({ error: 'invalid_route_json', message: e instanceof Error ? e.message : 'Invalid route JSON' }));
+      }
       const hook = this.beforeNextPut;
       if (hook) {
         this.beforeNextPut = null;
@@ -916,8 +982,8 @@ export class MockRobotServer {
 
   /**
    * `POST /api/v2/commands/run` — port of `RobotApiRouter.handleCommandRun` (firmware b83b346):
-   * same check order and error codes. Trailing parameters with a default may be omitted; the
-   * recorded `commandRuns` args are the completed list, as the firmware's `Overload.complete` builds it.
+   * same check order and error codes. New catalogs select exact overloads by arity; legacy
+   * catalogs complete trailing defaults. `commandRuns` records the selected overload's arguments.
    */
   private handleCommandRun(ctx: Ctx): void {
     const { res, record } = ctx;
@@ -1057,8 +1123,8 @@ export class MockRobotServer {
 
     const client: StreamClient = {
       res, token, timer: null,
-      lastPoseSeq: -1, lastExecutionRevision: -1, lastRouteRevision: -1,
-      lastCommandRevision: -1, lastOpModeRevision: -1,
+      lastPoseSeq: -1, lastTelemetrySeq: -1, lastExecutionRevision: -1, lastRouteRevision: -1,
+      lastCommandRevision: -1, lastTuningRevision: -1, lastOpModeRevision: -1,
       runtimeSent: false, lastOpModeActive: false, lastOpModeName: null,
       lastHeartbeat: Number.NEGATIVE_INFINITY, closed: false,
     };
@@ -1093,6 +1159,11 @@ export class MockRobotServer {
       c.lastOpModeActive = rt.opModeActive;
       c.lastOpModeName = rt.opModeName;
     }
+    const telemetry = this.telemetryFrame;
+    if (this.opts.telemetryEnabled && telemetry.seq > 0 && telemetry.seq !== c.lastTelemetrySeq) {
+      writeEvent(c, 'telemetry', telemetry.seq, JSON.stringify(telemetry));
+      c.lastTelemetrySeq = telemetry.seq;
+    }
     const ex = this.execSnap;
     if (ex.revision !== c.lastExecutionRevision) {
       writeEvent(c, 'execution', ex.revision, executionJson(ex));
@@ -1111,6 +1182,10 @@ export class MockRobotServer {
       writeEvent(c, 'commands', this.commandRevision, `{"revision":${this.commandRevision}}`);
       c.lastCommandRevision = this.commandRevision;
     }
+    if (this.tuningRevision !== c.lastTuningRevision) {
+      writeEvent(c, 'tuning', this.tuningRevision, `{"revision":${this.tuningRevision}}`);
+      c.lastTuningRevision = this.tuningRevision;
+    }
     const now = nowMs();
     if (now - c.lastHeartbeat >= this.opts.heartbeatMs) {
       const t = Date.now();
@@ -1128,9 +1203,43 @@ export class MockRobotServer {
   }
 
   private commandsJson(): string {
-    const items = this.commandList.map((c) =>
-      `{"name":${JSON.stringify(c.name)},"paramNames":${JSON.stringify(c.paramNames)},"paramTypes":${JSON.stringify(c.paramTypes)},"paramDefaults":${JSON.stringify(c.paramDefaults)}}`).join(',');
-    return `{"revision":${this.commandRevision},"commands":[${items}]}`;
+    return JSON.stringify({ revision: this.commandRevision, commands: this.commandList });
+  }
+
+  private tuningJson(): string {
+    return JSON.stringify({ revision: this.tuningRevision, fields: this.tuningFields });
+  }
+
+  private handleTuning(ctx: Ctx, reset: boolean): void {
+    const send = (status: number, value: unknown) =>
+      this.sendJson(ctx.res, status, JSON.stringify(value), ctx.record);
+    let body: Record<string, unknown>;
+    try { body = parseObject(ctx.body); } catch { return send(400, { error: 'invalid_tuning_request' }); }
+    if (!Number.isSafeInteger(body['expectedRevision'])) return send(400, { error: 'invalid_tuning_request' });
+    if (body['expectedRevision'] !== this.tuningRevision) {
+      return send(409, { error: 'state_changed', actual: this.tuningRevision });
+    }
+    if (reset) {
+      this.tuningFields = this.tuningFields.map((f) => ({ ...f, value: f.defaultValue }));
+    } else {
+      const values = body['values'];
+      if (typeof values !== 'object' || values === null || Array.isArray(values)
+        || Object.keys(values).length === 0) return send(400, { error: 'invalid_tuning_value' });
+      const updates = values as Record<string, unknown>;
+      for (const [name, value] of Object.entries(updates)) {
+        const f = this.tuningFields.find((x) => x.name === name);
+        if (!f) return send(400, { error: 'invalid_tuning_value', message: 'Unknown tuning field: ' + name });
+        const valid = f.type === 'boolean' ? typeof value === 'boolean'
+          : f.type === 'String' || f.type === 'enum' ? typeof value === 'string'
+            : typeof value === 'number' && Number.isFinite(value)
+              && (f.type !== 'int' && f.type !== 'long' || Number.isSafeInteger(value));
+        if (!valid) return send(400, { error: 'invalid_tuning_value', message: 'Invalid value/type for ' + name });
+      }
+      this.tuningFields = this.tuningFields.map((f) =>
+        f.name in updates ? { ...f, value: updates[f.name] as TuningValue } : f);
+    }
+    this.tuningRevision++;
+    return send(200, { revision: this.tuningRevision, fields: this.tuningFields });
   }
 }
 
@@ -1177,7 +1286,7 @@ function optLong(o: Record<string, unknown>, key: string): number {
 
 /**
  * Port of `RobotApiRouter.parseCommandArguments` + `CommandArgs.convertAll` (arguments stay text here).
- * Returns the completed argument list (omitted trailing defaults filled in) or an error message.
+ * Returns the exact new signature's arguments, a legacy default-completed list, or an error message.
  */
 function completeCommandArgs(cmd: MockCommand, rawArgs: unknown): string[] | string {
   const values: string[] = [];
@@ -1187,6 +1296,15 @@ function completeCommandArgs(cmd: MockCommand, rawArgs: unknown): string[] | str
       if (typeof rawArgs[i] !== 'string') return `args[${i}] is not a string`;
       values.push(rawArgs[i] as string);
     }
+  }
+  if (cmd.signatures !== undefined) {
+    const signature = cmd.signatures.find((s) => s.paramNames.length === values.length);
+    if (!signature) return `${cmd.name} does not accept ${values.length} argument(s)`;
+    for (let i = 0; i < values.length; i++) {
+      const bad = javaConvertError(values[i] as string, signature.paramTypes[i] ?? '');
+      if (bad) return `Argument ${i}: ${bad}`;
+    }
+    return values;
   }
   const n = cmd.paramNames.length;
   const defaults = cmd.paramDefaults ?? [];
@@ -1230,11 +1348,14 @@ function javaConvertError(value: string, type: string): string | null {
   }
 }
 
-function routeToJson(route: string | readonly ControlNode[] | readonly unknown[]): string {
+function routeToJson(route: MockRouteInput): string {
   if (typeof route === 'string') return route;
-  const first = route[0];
-  // ControlNode[] (no `wait` frames yet) → wire format; already-encoded frames pass through.
-  const isNodes = first !== undefined && typeof first === 'object' && first !== null && 'commandParams' in first;
+  if (!Array.isArray(route)) return JSON.stringify(route);
+  const first: unknown = route[0];
+  // delayAfterArrive belongs to the complete internal node model, unlike wire commands.
+  const isNodes = first !== undefined && typeof first === 'object' && first !== null &&
+    'delayAfterArrive' in first && typeof first.delayAfterArrive === 'number' &&
+    'commands' in first && Array.isArray(first.commands);
   return JSON.stringify(isNodes ? encodeRobotRoute(route as readonly ControlNode[]) : route);
 }
 
@@ -1252,9 +1373,12 @@ function node(x: number, y: number, extra: Partial<ControlNode> = {}): ControlNo
 export function seedSampleRobot(robot: MockRobotServer): void {
   robot.seedRoute('Red Near', [
     node(-60, 36, { heading: 0, duration: 0 }),
-    node(-36, 36, { dx: 40, heading: 45, duration: 2, delayAfterArrive: 0.5, marker: 'shoot' }),
+    node(-36, 36, { dx: 40, heading: 45, duration: 2, delayAfterArrive: 0.5, marker: 'shoot', commands: [
+      { name: 'auto.shoot', params: ['3200', '500', '250'] },
+      { name: 'auto.waitMillis', params: ['100'] },
+    ] }),
     node(-12, 12, { dx: 30, dy: -20, heading: 90, duration: 2.5 }),
-    node(-12, -24, { dy: -30, heading: 135, duration: 2, command: 'intakeOn' }),
+    node(-12, -24, { dy: -30, heading: 135, duration: 2, commands: [{ name: 'intakeOn', params: [] }] }),
   ]);
   robot.seedRoute('Blue Far', [
     node(60, -36, { heading: 180, duration: 0 }),
@@ -1276,11 +1400,32 @@ export function seedSampleRobot(robot: MockRobotServer): void {
   ]);
 
   robot.setCommands([
+    // Ordinary directory commands: accepted into the dispatcher only; no hardware/Java aggregate simulation.
+    { name: 'auto.shoot', paramNames: ['rpm', 'spinupMillis', 'feedMillis'], paramTypes: ['double', 'long', 'long'] },
+    { name: 'auto.waitMillis', paramNames: ['millis'], paramTypes: ['long'] },
     { name: 'intakeOn', paramNames: [], paramTypes: [] },
     { name: 'intakeOff', paramNames: [], paramTypes: [] },
     { name: 'shoot', paramNames: ['count', 'power'], paramTypes: ['int', 'double'], paramDefaults: [null, '0.8'] },
     { name: 'setLift', paramNames: ['height'], paramTypes: ['double'] },
     // Firmware names commands "<subsystem>.<method>" and publishes defaults for trailing parameters
     { name: 'shooter.spin', paramNames: ['rpm', 'power', 'reverse', 'label'], paramTypes: ['int', 'double', 'boolean', 'String'], paramDefaults: [null, '0.8', 'true', ''] },
+    // New firmware: omission selects the no-argument method even without a known default.
+    {
+      name: 'intaker.intakerIn', paramNames: ['power'], paramTypes: ['double'], paramDefaults: [null],
+      signatures: [
+        { paramNames: [], paramTypes: [], paramDefaults: [] },
+        { paramNames: ['power'], paramTypes: ['double'], paramDefaults: [null] },
+      ],
+      acceptedArgCounts: [0, 1], hasUnifiedSignature: true, requiredParamCount: 0, paramRequired: [false],
+    },
+    // A gap and changed prefix require explicit signature selection, not optional-prefix controls.
+    {
+      name: 'overload.different', paramNames: ['count', 'power', 'label'], paramTypes: ['int', 'double', 'String'], paramDefaults: [null, '0.8', ''],
+      signatures: [
+        { paramNames: ['enabled'], paramTypes: ['boolean'], paramDefaults: [null] },
+        { paramNames: ['count', 'power', 'label'], paramTypes: ['int', 'double', 'String'], paramDefaults: [null, '0.8', ''] },
+      ],
+      acceptedArgCounts: [1, 3], hasUnifiedSignature: false, requiredParamCount: null, paramRequired: null,
+    },
   ]);
 }

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { docStore } from '../../state/docStore';
-import type { ControlNode } from '../../core/node';
+import { applyTangentSpeeds, type ControlNode } from '../../core/node';
 import { RouteCore } from '../../core/route';
 import { validateNodes } from '../../core/contract';
+import { argsValid } from '../../core/commandArgs';
 import { exportRouteJson, exportRobotWireJson } from '../../core/archive';
 import {
   FIELD_HALF, appendedNode, clampToField, headingFromPointer, logicalToScreen, nodeAtLogical,
@@ -34,12 +35,10 @@ const LONG_PRESS_MS = 500;
 const fmt = (v: number, d = 2) => (Number.isFinite(v) ? v.toFixed(d) : '—');
 
 function hasMissingParams(points: readonly ControlNode[]): boolean {
-  return points.some((p) => {
-    if (!p.command) return false;
-    const d = commandByName(p.command);
-    const need = d ? d.paramNames.length : p.commandParams.length;
-    return p.commandParams.length < need || p.commandParams.some((v) => v.trim() === '');
-  });
+  return points.some((p) => p.commands.some((command) => {
+    const d = commandByName(command.name);
+    return d ? !argsValid(d, command.params) : command.params.some((v) => v.trim() === '');
+  }));
 }
 
 export function EditorView({ name }: { name: string }) {
@@ -52,6 +51,7 @@ export function EditorView({ name }: { name: string }) {
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [ghost, setGhost] = useState(true);
+  const [focusSelected, setFocusSelected] = useState(false);
   const [sideOpen, setSideOpen] = useState(true);
   const [sideLeft, setSideLeft] = useState(false);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -63,17 +63,22 @@ export function EditorView({ name }: { name: string }) {
 
   const core = useMemo(() => new RouteCore(points), [points]);
   const total = core.totalTime;
-  const issues = useMemo(() => validateNodes(points), [points]);
+  const { tangentSpeedRatio, maxEstimatedSpeed } = settings.value;
+  const robotPoints = useMemo(
+    () => applyTangentSpeeds(points, { tangentSpeedRatio, maxEstimatedSpeed }),
+    [points, tangentSpeedRatio, maxEstimatedSpeed],
+  );
+  const issues = useMemo(() => validateNodes(robotPoints), [robotPoints]);
   const ghostPose = ghost ? core.pointAt(t) : null;
   /** 回放已到达的控制点；未开始回放（t=0 且未播放）时不高亮。 */
   const activeIndex = playing || t > 0 ? core.nodeIndexAt(t) : -1;
 
   // 选中索引越界修正
   useEffect(() => {
-    if (sel !== null && sel >= points.length) setSel(points.length ? points.length - 1 : null);
+    if (sel !== null && sel >= points.length) setSel(null);
   }, [points.length, sel]);
 
-  // 在场地上选中时，让侧栏滚到对应控制点
+  // 侧栏新增或复制等操作后，让选中的控制点保持可见
   useEffect(() => {
     if (sel !== null) listRef.current?.querySelector('li.sel')?.scrollIntoView({ block: 'nearest' });
   }, [sel]);
@@ -116,9 +121,7 @@ export function EditorView({ name }: { name: string }) {
   };
 
   const addAt = (x: number, y: number) => {
-    const next = [...live.current.points, nodeAtLogical(round(x), round(y))];
-    setPoints(next);
-    setSel(next.length - 1);
+    setPoints([...live.current.points, nodeAtLogical(round(x), round(y))]);
   };
   const addAfter = (i: number) => {
     const cur = live.current.points;
@@ -133,13 +136,13 @@ export function EditorView({ name }: { name: string }) {
     const cur = live.current.points;
     if (i < 0 || i >= cur.length) return;
     setPoints(cur.filter((_, k) => k !== i));
-    setSel(null);
+    setSel((selected) => selected === null || selected === i ? null : selected > i ? selected - 1 : selected);
   };
-  const duplicateNode = (i: number) => {
+  const duplicateNode = (i: number, selectCopy: boolean) => {
     const r = duplicateAt(live.current.points, i);
     if (r.index === null) return;
     setPoints(r.points);
-    setSel(r.index);
+    if (selectCopy) setSel(r.index);
   };
 
   // ---------- 列表拖拽重排 ----------
@@ -191,12 +194,12 @@ export function EditorView({ name }: { name: string }) {
   };
 
   const editAt = async (i: number) => {
-    const n = live.current.points[i];
-    if (!n) return;
-    const r = await showNodeEditor(n, i, true);
+    const r = await showNodeEditor(live.current.points, i, true);
     if (!r) return;
     if (r.kind === 'delete') removeAt(i);
-    else patchNode(i, r.node);
+    // The form returns a complete node. Merging it as a partial patch revives
+    // optional properties that the user deliberately cleared in the dialog.
+    else setPoints(live.current.points.map((p, k) => (k === i ? r.node : p)));
   };
 
   // ---------- 指针交互 ----------
@@ -215,7 +218,6 @@ export function EditorView({ name }: { name: string }) {
     const base = { sx: e.clientX, sy: e.clientY, moved: false, pid: e.pointerId };
     if (kind && target) {
       const index = Number(target.dataset['i']);
-      if (kind === 'node') setSel(index);
       let press: number | null = null;
       if (kind === 'node') {
         press = window.setTimeout(() => {
@@ -282,7 +284,6 @@ export function EditorView({ name }: { name: string }) {
     if (target) {
       const i = Number(target.dataset['i']);
       dragRef.current = null;
-      setSel(i);
       void editAt(i);
     }
   };
@@ -322,7 +323,7 @@ export function EditorView({ name }: { name: string }) {
       const i = sel;
       if (i === null) return;
       if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); removeAt(i); return; }
-      if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicateNode(i); return; }
+      if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicateNode(i, false); return; }
       const step = e.shiftKey ? 0.1 : 1;
       const n = live.current.points[i];
       if (!n) return;
@@ -375,6 +376,7 @@ export function EditorView({ name }: { name: string }) {
   }
 
   const selNode = sel !== null ? points[sel] : undefined;
+  const focusing = focusSelected && selNode !== undefined;
   const headNode = selNode && !playing ? selNode : undefined;
   const mapKey = settings.value.fieldMap;
   const setMap = (m: '26' | '27') => updateSettings({ fieldMap: m });
@@ -390,8 +392,8 @@ export function EditorView({ name }: { name: string }) {
         <button class="icon ghost" disabled={!store.canRedo.value} onClick={() => store.redo()} title={`${S.common.redo} (Ctrl+Y)`} aria-label={S.common.redo}><IconRedo /></button>
         <Menu label={S.common.more} icon={<IconMore />}>
           <MenuItem icon={<IconImport />} onSelect={() => void doImport()}>{S.editor.importJson}</MenuItem>
-          <MenuItem icon={<IconExport />} onSelect={() => void showExportDialog(S.io.exportTitle, exportRouteJson(points), `${name}.json`)}>{S.editor.exportJson}</MenuItem>
-          <MenuItem icon={<IconRobot />} onSelect={() => void showExportDialog(S.editor.exportRobot, exportRobotWireJson(points, true), `${name}.robot.json`)}>{S.editor.exportRobot}</MenuItem>
+          <MenuItem icon={<IconExport />} onSelect={() => void showExportDialog(S.io.exportTitle, exportRouteJson(robotPoints), `${name}.json`)}>{S.editor.exportJson}</MenuItem>
+          <MenuItem icon={<IconRobot />} onSelect={() => void showExportDialog(S.editor.exportRobot, exportRobotWireJson(robotPoints, true), `${name}.robot.json`)}>{S.editor.exportRobot}</MenuItem>
           <MenuSeparator />
           <MenuLabel>{S.settings.fieldMap}</MenuLabel>
           <MenuItem kind="radio" checked={mapKey === '26'} onSelect={() => setMap('26')}>{S.settings.map26}</MenuItem>
@@ -399,6 +401,7 @@ export function EditorView({ name }: { name: string }) {
           <MenuSeparator />
           <MenuLabel>{S.editor.view}</MenuLabel>
           <MenuItem kind="checkbox" checked={ghost} onSelect={() => setGhost(!ghost)}>{S.editor.ghost}</MenuItem>
+          <MenuItem kind="checkbox" checked={focusSelected} onSelect={() => setFocusSelected((enabled) => !enabled)}>{S.editor.focusSelected}</MenuItem>
           <MenuItem icon={<IconSwap />} class="desktop-only" onSelect={() => setSideLeft(!sideLeft)}>{S.editor.swapSides}</MenuItem>
         </Menu>
         <button class="icon ghost" onClick={() => setSideOpen(!sideOpen)} title={sideOpen ? S.editor.collapse : S.editor.expand} aria-label={sideOpen ? S.editor.collapse : S.editor.expand} aria-expanded={sideOpen}><IconSidebar /></button>
@@ -418,18 +421,20 @@ export function EditorView({ name }: { name: string }) {
             >
               <g onContextMenu={onContextMenu as never} onDblClick={onDblClick as never}>
                 <rect x={-72} y={-72} width={144} height={144} fill="transparent" />
-                <PathCurve nodes={points} color="var(--f-casing)" widthPx={11} />
-                <PathCurve nodes={points} color="var(--f-path)" widthPx={4.5} />
+                <g class="ed-path" opacity={focusing ? 0.28 : 1}>
+                  <PathCurve nodes={points} color="var(--f-casing)" widthPx={11} />
+                  <PathCurve nodes={points} color="var(--f-path)" widthPx={4.5} />
+                </g>
                 {headNode && <RobotGlyph x={headNode.x} y={headNode.y} heading={headNode.heading} opacity={0.9} />}
                 {ghostPose && <RobotGlyph x={ghostPose.x} y={ghostPose.y} heading={ghostPose.heading} fill="var(--f-ghost-fill)" stroke="var(--f-ghost)" opacity={0.95} />}
                 {headNode && <HeadHandle node={headNode} index={sel as number} />}
                 {selNode && sel !== null && <VelocityHandle node={selNode} index={sel} />}
-                {points.map((n, i) => <NodeDot key={i} node={n} index={i} total={points.length} selected={i === sel} />)}
+                {points.map((n, i) => (!focusing || i === sel) && <NodeDot key={i} node={n} index={i} total={points.length} selected={i === sel} />)}
               </g>
             </FieldSvg>
           </div>
           <div class="ed-hint">
-            <span>{selNode ? S.editor.hintSelected : S.editor.hintIdle}</span>
+            <span>{focusing ? S.editor.hintFocused : selNode ? S.editor.hintSelected : S.editor.hintIdle}</span>
             <span ref={coordRef} class="mono ed-coord" />
           </div>
         </div>
@@ -461,7 +466,7 @@ export function EditorView({ name }: { name: string }) {
                   <b class={`node-badge ${nodeRole(i, points.length)}`}>{i + 1}</b>
                   <span>{fmt(n.x)}, {fmt(n.y)}</span>
                   <small>{fmt(n.heading, 0)}° · {fmt(n.duration, 1)}s</small>
-                  {(n.command || n.marker) && <em>{n.command || n.marker}</em>}
+                  {(n.commands.length > 0 || n.marker) && <em>{n.commands.length ? S.node.commandsSummary(n.commands[0]!.name, n.commands.length) : n.marker}</em>}
                 </button>
                 {i === sel && (
                   <div class="node-detail">
@@ -474,7 +479,7 @@ export function EditorView({ name }: { name: string }) {
                     <div class="node-actions">
                       <button class="ghost" onClick={() => void editAt(i)} title={S.editor.edit}><IconPencil />{S.editor.edit}</button>
                       <span class="spacer" />
-                      <button class="icon ghost" onClick={() => duplicateNode(i)} title={S.editor.duplicate} aria-label={S.editor.duplicate}><IconCopy /></button>
+                      <button class="icon ghost" onClick={() => duplicateNode(i, true)} title={S.editor.duplicate} aria-label={S.editor.duplicate}><IconCopy /></button>
                       <button class="icon ghost" onClick={() => addAfter(i)} title={S.editor.addAfter} aria-label={S.editor.addAfter}><IconPlus /></button>
                       <button class="icon ghost danger" onClick={() => removeAt(i)} title={S.editor.remove} aria-label={S.editor.remove}><IconTrash /></button>
                     </div>
@@ -553,7 +558,7 @@ function NodeDot(p: { node: ControlNode; index: number; total: number; selected:
       <circle class="hit" fill="transparent" />
       <circle class="core" />
       <text class="num" dy=".36em" text-anchor="middle" pointer-events="none">{p.index + 1}</text>
-      {(p.node.command || p.node.marker) && <circle class="tag" />}
+      {(p.node.commands.length > 0 || p.node.marker) && <circle class="tag" />}
     </g>
   );
 }

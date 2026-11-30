@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { ControlNode } from '../../core/node';
 import { decodeRobotRoute } from '../../core/wire';
 import { RouteCore, pathError, polyline, type Vec2 } from '../../core/route';
@@ -11,6 +11,8 @@ import { toast } from '../components/dialogs';
 import { openConnectionDialog } from '../components/connection';
 import { CommandPanel } from '../components/commandPanel';
 import { RemotePadPanel } from '../components/remotePad';
+import { TuningPanel } from '../components/tuningPanel';
+import { TelemetryPanel } from '../components/telemetryPanel';
 import { IconPlay, IconStop, IconTerminal } from '../components/icons';
 import { describeApiError, isHttpError } from '../../net/transport';
 import { drawErrorChart, type ErrorSample } from '../chart';
@@ -19,7 +21,7 @@ import { S } from '../strings';
 const SAMPLE_MS = 100;
 const MAX_SAMPLES = 3000;
 
-/** 参考路径：执行主题（execution.subject）优先，否则用手动选择。 */
+/** 按名称加载地图当前使用的参考路径。 */
 function useReferenceRoute(name: string, revision: number) {
   const [nodes, setNodes] = useState<ControlNode[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -73,8 +75,20 @@ export function RunView() {
     return () => { cancelled = true; };
   }, [connected, routeRevision]);
 
+  const running = phase === 'RUNNING' || exec?.state === 'RUNNING';
   const subject = exec?.subject ?? null;
-  const routeName = subject || manualRoute;
+  const requestId = exec?.requestId;
+  const [retainedRoute, setRetainedRoute] = useState<string | null>(null);
+  const previousRun = useRef({ running, requestId });
+  useLayoutEffect(() => {
+    const previous = previousRun.current;
+    previousRun.current = { running, requestId };
+    if (subject) setRetainedRoute(subject);
+    // 执行结束可能先于 OpMode STOPPED 到达；只在新一轮开始时清除上一轮路径。
+    else if (running && (!previous.running || requestId !== previous.requestId)) setRetainedRoute(null);
+  }, [running, requestId, subject]);
+
+  const routeName = subject || retainedRoute || manualRoute;
   const { nodes, error } = useReferenceRoute(routeName, routeRevision);
   const core = useMemo(() => (nodes ? new RouteCore(nodes) : null), [nodes]);
   const line = useMemo<Vec2[]>(() => (nodes && nodes.length > 0 ? polyline(nodes, Math.max(20, Math.ceil(720 / Math.max(1, nodes.length - 1)))) : []), [nodes]);
@@ -86,7 +100,6 @@ export function RunView() {
   const svgRef = useRef<SVGSVGElement>(null);
   const lineRef = useRef(line);
   lineRef.current = line;
-  const running = phase === 'RUNNING' || exec?.state === 'RUNNING';
   const startedAt = useRef(0);
   const [peak, setPeak] = useState<number | null>(null);
   useEffect(() => {
@@ -159,8 +172,8 @@ export function RunView() {
   // ---------- 任务列表 ----------
   const tasks = useMemo(() => {
     if (!nodes || !core) return [];
-    return nodes.map((n, i) => ({ n, i, t: i === 0 ? core.initialDelay : core.segmentEndTimes[i - 1] ?? 0 }))
-      .filter((x) => x.n.command || x.n.marker);
+    return nodes.map((n, i) => ({ n, i, t: i === 0 ? 0 : core.segmentEndTimes[i - 1] ?? 0 }))
+      .filter((x) => x.n.commands.length > 0 || x.n.marker);
   }, [nodes, core]);
 
   const hint = !connected ? null
@@ -180,7 +193,7 @@ export function RunView() {
             {nodes && <PathCurve nodes={nodes} color="var(--f-casing)" widthPx={11} />}{nodes && <PathCurve nodes={nodes} color="var(--f-path)" widthPx={5} />}
             {nodes && nodes.map((n, i) => {
               const c = logicalToScreen(n.x, n.y);
-              const tagged = !!(n.command || n.marker);
+              const tagged = !!(n.commands.length > 0 || n.marker);
               return (
                 <g key={i} transform={`translate(${c.sx} ${c.sy})`} pointer-events="none">
                   <circle style={`r:${px(tagged ? 11 : 6.5)};stroke-width:${px(3)}`} fill={tagged ? 'var(--f-command)' : 'var(--f-casing)'} stroke={tagged ? 'var(--f-casing)' : 'var(--f-path)'} />
@@ -216,6 +229,7 @@ export function RunView() {
             <button class={canStart ? 'primary' : ''} disabled={!canStart || busy} onClick={() => void act('start')}><IconPlay />{S.run.start}</button>
             <button class="stop" disabled={!canStop || busy} onClick={() => void act('stop')}><IconStop />{S.run.stop}</button>
           </div>
+          <TuningPanel />
           <dl class="telemetry">
             <div><dt>{S.run.telemetry.x}</dt><dd>{num(p?.x, 2)}</dd></div>
             <div><dt>{S.run.telemetry.y}</dt><dd>{num(p?.y, 2)}</dd></div>
@@ -229,10 +243,16 @@ export function RunView() {
             </div>
             <canvas ref={canvas} aria-label={S.run.errorChart} />
           </div>
+          <TelemetryPanel running={connected && running} connected={connected} />
           {connected && !subject && (
             <div class="run-route">
               <label for="run-route">{S.run.pickRoute}</label>
-              <select id="run-route" value={manualRoute} onChange={(e) => { const v = (e.target as HTMLSelectElement).value; setManualRoute(v); updateSettings({ lastRunRoute: v }); }}>
+              <select id="run-route" value={routeName} onChange={(e) => {
+                const v = (e.target as HTMLSelectElement).value;
+                setRetainedRoute(null);
+                setManualRoute(v);
+                updateSettings({ lastRunRoute: v });
+              }}>
                 <option value="">—</option>
                 {remoteNames.map((n) => <option key={n} value={n}>{n}</option>)}
               </select>
@@ -247,8 +267,9 @@ export function RunView() {
                 {tasks.map((t) => (
                   <li key={t.i}>
                     <b>{S.editor.node(t.i + 1)}</b>
-                    <span class="mono">{t.t.toFixed(1)}s</span>
-                    <span>{t.n.command ? `${t.n.command}(${t.n.commandParams.join(', ')})` : ''}{t.n.marker ? ` [${t.n.marker}]` : ''}</span>
+                    <span class="mono">{S.run.previewArrival(t.t.toFixed(1))}</span>
+                    {t.n.marker && <span>{t.n.marker}</span>}
+                    <ol class="task-commands">{t.n.commands.map((command, i) => <li key={i}><code>{command.name}({command.params.join(', ')})</code></li>)}</ol>
                   </li>
                 ))}
               </ul>

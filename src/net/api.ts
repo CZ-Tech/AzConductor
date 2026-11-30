@@ -17,6 +17,9 @@ import {
   decodeRouteWrite,
   decodeRuntimeSnapshot,
   decodeSessionOpen,
+  decodeTuning,
+  decodeTelemetrySnapshot,
+  type TelemetrySnapshot,
   type CommandCatalog,
   type CommandRunResponse,
   type ExecutionSnapshot,
@@ -29,6 +32,8 @@ import {
   type RouteWriteResponse,
   type RuntimeSnapshot,
   type SessionOpenResponse,
+  type TuningSnapshot,
+  type TuningValue,
 } from './models';
 import {
   FetchTransport,
@@ -155,6 +160,11 @@ export class RobotApiClient {
     return this.decode(await this.send('GET', '/api/v2/health', { authenticated: false }), decodeHealth);
   }
 
+  /** Optional on older firmware: a 404 is returned normally, never required to connect. */
+  async getTelemetry(): Promise<Result<TelemetrySnapshot>> {
+    return this.decode(await this.send('GET', '/api/v2/telemetry'), decodeTelemetrySnapshot);
+  }
+
   // ---- routes -------------------------------------------------------------------------------
 
   async listRoutes(): Promise<Result<RouteManifest>> {
@@ -174,7 +184,8 @@ export class RobotApiClient {
 
   /**
    * PUT with `If-Match: <expectedRevision>` (0 = create). The route JSON is parsed and checked with
-   * `validateRobotFrames` first; on failure nothing is sent and a `contract` error is returned.
+   * `validateRobotFrames` first (legacy bare arrays or numeric version:2/frames, including command
+   * structure); on failure nothing is sent and a `contract` error is returned.
    */
   async putRoute(name: string, routeJson: string, expectedRevision: number): Promise<Result<RouteWriteResponse>> {
     assertRevision(expectedRevision);
@@ -197,7 +208,7 @@ export class RobotApiClient {
     );
   }
 
-  /** Convenience: encode nodes to the robot wire format, then {@link putRoute}. */
+  /** Convenience: encode nodes as one version:2/frames route envelope, then {@link putRoute}. */
   putRouteNodes(name: string, nodes: readonly ControlNode[], expectedRevision: number): Promise<Result<RouteWriteResponse>> {
     return this.putRoute(name, JSON.stringify(encodeRobotRoute(nodes)), expectedRevision);
   }
@@ -220,11 +231,30 @@ export class RobotApiClient {
     return this.decode(await this.send('GET', '/api/v2/commands'), decodeCommandCatalog);
   }
 
+  async tuning(): Promise<Result<TuningSnapshot>> {
+    return this.decode(await this.send('GET', '/api/v2/tuning'), decodeTuning);
+  }
+
+  async patchTuning(values: Record<string, TuningValue>, expectedRevision: number): Promise<Result<TuningSnapshot>> {
+    assertRevision(expectedRevision);
+    return this.decode(await this.send('PATCH', '/api/v2/tuning', {
+      body: JSON.stringify({ expectedRevision, values }),
+    }), decodeTuning);
+  }
+
+  async resetTuning(expectedRevision: number): Promise<Result<TuningSnapshot>> {
+    assertRevision(expectedRevision);
+    return this.decode(await this.send('POST', '/api/v2/tuning/reset', {
+      body: JSON.stringify({ expectedRevision }),
+    }), decodeTuning);
+  }
+
   /**
    * `POST /api/v2/commands/run` — queue one catalog command on the robot.
    *
    * Implemented by the firmware (RobotApiRouter.handleCommandRun); older firmware answers 404
-   * `not_found`. `args` are strings in parameter order and must be complete — callers fill
+   * `not_found`. `args` are strings in the selected signature's parameter order. New catalogs
+   * call exact arities (omitted optional arguments stay omitted); only legacy catalogs fill
    * defaults first (`resolveArgs`). `expectedRevision` is the OpMode revision, as in the op mode
    * actions; 202 means queued, not finished (and a later command on the same subsystem replaces
    * it). Only accepted while an OpMode that attached a dispatcher is RUNNING. Never retry this

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ControlNode } from '../../src/core/node';
+import { applyTangentSpeeds, DEFAULT_TANGENT_SPEED_SETTINGS, type ControlNode } from '../../src/core/node';
 import { canonicalRoute, decodeRobotRoute, encodeRobotRoute, fingerprint } from '../../src/core/wire';
 import { MemoryKV } from '../../src/storage/kv';
 import { DocStore } from '../../src/state/docStore';
@@ -16,6 +16,7 @@ import {
   MemoryLocalRoutes,
   docStoreLocalRoutes,
   type SyncApi,
+  type SyncEngineOptions,
 } from '../../src/net/sync';
 import { err, ok, type ApiError, type Result } from '../../src/net/transport';
 import { escapeKeyPart } from '../../src/net/url';
@@ -118,13 +119,13 @@ class FakeRobot implements SyncApi {
   }
 }
 
-function fixture(localRoutes: Record<string, ControlNode[]> = {}) {
+function fixture(localRoutes: Record<string, ControlNode[]> = {}, prepareLocal?: SyncEngineOptions['prepareLocal']) {
   const server = new FakeRobot();
   const local = new MemoryLocalRoutes(localRoutes);
   const baselines = new InMemoryBaselineStore();
   const tombstones = new InMemoryTombstoneStore();
-  const engine = new SyncEngine({ robotKey: ROBOT_KEY, api: server, local, baselines, tombstones });
-  const controller = () => new SyncController({ local, baselines, tombstones, target: { robotKey: ROBOT_KEY, api: server } });
+  const engine = new SyncEngine({ robotKey: ROBOT_KEY, api: server, local, baselines, tombstones, prepareLocal });
+  const controller = () => new SyncController({ local, baselines, tombstones, prepareLocal, target: { robotKey: ROBOT_KEY, api: server } });
   return { server, local, baselines, tombstones, engine, controller };
 }
 
@@ -139,6 +140,48 @@ function deleteLocally(f: ReturnType<typeof fixture>, name: string): void {
 // ---------------------------------------------------------------------------------------------
 
 describe('SyncEngine (port of RouteSyncEngineTest)', () => {
+  const routeWith = (middle: ControlNode) => [pt(0), middle, pt(4)];
+
+  it('uploads all affected routes when only their shared speed ratio changes', async () => {
+    let ratio = 1;
+    const a = routeWith({ ...pt(1), dx: 3, dy: 4, endSpeed: 0, brakeZoneIn: 12 });
+    const b = routeWith({ ...pt(2), dx: 6, dy: 8 });
+    const f = fixture({ A: a, B: b }, (nodes) => applyTangentSpeeds(nodes, { ...DEFAULT_TANGENT_SPEED_SETTINGS, tangentSpeedRatio: ratio }));
+    f.server.seed('A', a, 5);
+    f.server.seed('B', b, 6);
+    const initial = await f.engine.syncOnce();
+    expect(initial.conflicts).toEqual([]);
+    expect(initial.pushed).toEqual(['A', 'B']);
+    ratio = 0.5;
+    expect((await f.engine.syncOnce()).pushed).toEqual(['A', 'B']);
+    expect(f.server.body('A')).toBe(canon(applyTangentSpeeds(a, { ...DEFAULT_TANGENT_SPEED_SETTINGS, tangentSpeedRatio: 0.5 })));
+    expect(f.server.body('B')).toBe(canon(applyTangentSpeeds(b, { ...DEFAULT_TANGENT_SPEED_SETTINGS, tangentSpeedRatio: 0.5 })));
+    expect(f.local.get('A')).toEqual(a);
+    expect((await f.engine.syncOnce()).pushed).toEqual([]);
+  });
+
+  it('uploads only routes whose target speeds change after lowering the global ceiling', async () => {
+    let maxEstimatedSpeed = 40;
+    const a = routeWith({ ...pt(1), dx: 5, dy: 0 });
+    const b = routeWith({ ...pt(2), dx: 20, dy: 0, brakeZoneIn: 8 });
+    const f = fixture({ A: a, B: b }, (nodes) => applyTangentSpeeds(nodes, { tangentSpeedRatio: 1, maxEstimatedSpeed }));
+    await f.engine.syncOnce();
+    maxEstimatedSpeed = 10;
+    expect((await f.engine.syncOnce()).pushed).toEqual(['B']);
+    expect(decodeRobotRoute(JSON.parse(f.server.body('B')!))).toMatchObject([{ endSpeed: 0 }, { dx: 20, endSpeed: 10, brakeZoneIn: 8 }, { endSpeed: 0 }]);
+  });
+
+  it('protects a concurrent robot geometry edit while the global ratio changes', async () => {
+    let ratio = 1;
+    const a = routeWith({ ...pt(1), dx: 5 });
+    const f = fixture({ A: a }, (nodes) => applyTangentSpeeds(nodes, { ...DEFAULT_TANGENT_SPEED_SETTINGS, tangentSpeedRatio: ratio }));
+    await f.engine.syncOnce();
+    ratio = 2;
+    f.server.mutate('A', routeWith({ ...pt(2), dx: 11, endSpeed: 9 }));
+    const result = await f.engine.syncOnce();
+    expect(result.pushed).toEqual([]);
+    expect(result.conflicts[0]).toMatchObject({ reason: 'BOTH_CHANGED', remote: [{}, { dx: 11, endSpeed: 9 }, {}] });
+  });
   it('local-only route is created on robot and baseline is recorded', async () => {
     const f = fixture({ Auto: J1 });
     const report = await f.engine.syncOnce();
@@ -148,6 +191,32 @@ describe('SyncEngine (port of RouteSyncEngineTest)', () => {
     expect(f.server.revision('Auto')).toBe(1);
     expect(f.server.requests.at(-1)).toMatchObject({ method: 'PUT', ifMatch: '0' });
     expect(f.baselines.get(ROBOT_KEY, 'Auto')).not.toBeNull();
+  });
+
+  it('keeps legacy explicit zero fingerprint stable and does not push unchanged routes', async () => {
+    const oldWire = '[{"x":1,"dx":20,"y":0,"dy":0,"heading":0,"dHeading":0,"duration":1,"marker":"","command":"","commandParams":[],"maxPower":1,"brakeZoneIn":0}]';
+    const nodes = decodeRobotRoute(JSON.parse(oldWire));
+    expect(canonicalRoute(nodes)).toBe(oldWire);
+    const f = fixture({ Auto: nodes });
+    f.server.seedRaw('Auto', oldWire, 4);
+    f.baselines.put(ROBOT_KEY, { routeName: 'Auto', localFingerprint: fingerprint(oldWire), remoteRevision: 4 });
+    const report = await f.engine.syncOnce();
+    expect(report.pushed).toEqual([]);
+    expect(report.conflicts).toEqual([]);
+    expect(f.server.requests).toEqual([]);
+  });
+
+  it('preserves automatic braking through sync and a subsequent unchanged baseline', async () => {
+    const nodes = decodeRobotRoute([{ x: 0, y: 0 }, { x: 20, y: 0, endSpeed: 0 }]);
+    const f = fixture({ Auto: nodes });
+    expect((await f.engine.syncOnce()).pushed).toEqual(['Auto']);
+    const body = (JSON.parse(f.server.routes.get('Auto')!.body) as { frames: Array<Record<string, unknown>> }).frames;
+    expect(body[1]).toMatchObject({ endSpeed: 0 });
+    expect(body[1]).not.toHaveProperty('brakeZoneIn');
+    const report = await f.engine.syncOnce();
+    expect(report.pushed).toEqual([]);
+    expect(report.conflicts).toEqual([]);
+    expect(f.server.requests.filter((r) => r.method === 'PUT')).toHaveLength(1);
   });
 
   it('remote-only route is pulled locally', async () => {
@@ -358,9 +427,35 @@ describe('SyncEngine (port of RouteSyncEngineTest)', () => {
 });
 
 describe('structural comparison', () => {
+  it('legacy single command and v2 single-element commands converge without writes', async () => {
+    const old = [{ x: 0, y: 0, command: 'shoot', commandParams: ['1'] }];
+    const nodes = decodeRobotRoute({ version: 2, frames: [{ x: 0, y: 0, commands: [{ name: 'shoot', params: ['1'] }] }] });
+    const f = fixture({ Auto: nodes });
+    f.server.seedRaw('Auto', JSON.stringify(old), 8);
+    const report = await f.engine.syncOnce();
+    expect(report.conflicts).toEqual([]);
+    expect(report.pushed).toEqual([]);
+    expect(report.pulled).toEqual([]);
+    expect(f.server.requests).toEqual([]);
+  });
+
+  it('command parameters and order are semantic differences, not formatting differences', async () => {
+    const commands = [{ name: 'auto.shoot', params: ['3200', '500', '250'] }, { name: 'auto.waitMillis', params: ['100'] }];
+    const local = [{ ...pt(), commands }];
+    const parameterChange = [{ ...pt(), commands: [{ ...commands[0]!, params: ['3300', '500', '250'] }, commands[1]!] }];
+    const orderChange = [{ ...pt(), commands: [...commands].reverse() }];
+    for (const remote of [parameterChange, orderChange]) {
+      const f = fixture({ Auto: local });
+      f.server.seed('Auto', remote, 2);
+      const report = await f.engine.syncOnce();
+      expect(report.conflicts).toHaveLength(1);
+      expect(f.server.requests).toEqual([]);
+      expect(f.local.get('Auto')).toEqual(local);
+    }
+  });
   it('differently formatted but equivalent robot bodies are not a conflict', async () => {
     const f = fixture({ Auto: J1 });
-    const frames = encodeRobotRoute(J1) as Record<string, unknown>[];
+    const frames = encodeRobotRoute(J1).frames;
     // pretty-printed, reversed key order
     const reordered = frames.map((fr) => Object.fromEntries(Object.entries(fr).reverse()));
     f.server.seedRaw('Auto', JSON.stringify(reordered, null, 4), 9);
@@ -373,7 +468,7 @@ describe('structural comparison', () => {
   it('a wait frame equals delayAfterArrive on the previous node', async () => {
     const withDelay: ControlNode[] = [{ ...pt(1), delayAfterArrive: 1.5 }];
     const f = fixture({ Auto: withDelay });
-    const frames = encodeRobotRoute([pt(1)]) as unknown[];
+    const frames = encodeRobotRoute([pt(1)]).frames;
     f.server.seedRaw('Auto', JSON.stringify([...frames, { wait: 1.5 }]), 2);
     const report = await f.engine.syncOnce();
     expect(report.conflicts).toEqual([]);

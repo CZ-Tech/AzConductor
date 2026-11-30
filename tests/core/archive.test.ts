@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { makeNode, type ControlNode } from '../../src/core/node';
+import { applyTangentSpeeds, DEFAULT_TANGENT_SPEED_SETTINGS, isNonNegativeFiniteNumber, makeNode, type ControlNode } from '../../src/core/node';
 import {
   DEFAULT_IMPORT_NAME,
   DEFAULT_ROBOT_NAME,
@@ -20,7 +20,8 @@ import {
   type RouteData,
   type RoutesDoc,
 } from '../../src/core/archive';
-import { decodeRobotRoute } from '../../src/core/wire';
+import { canonicalRoute, decodeRobotRoute, encodeRobotRoute } from '../../src/core/wire';
+import { validateNodes, validateRobotFrames } from '../../src/core/contract';
 import { randomRoute, rng } from './_util';
 
 const err = (r: ImportResult): string => {
@@ -133,10 +134,10 @@ describe('importText 错误信息', () => {
   });
 
   it('不是数组', () => {
-    expect(err(importText('{"routes":[]}'))).toBe('导入内容必须是 JSON 数组');
-    expect(err(importText('3'))).toBe('导入内容必须是 JSON 数组');
-    expect(err(importText('null'))).toBe('导入内容必须是 JSON 数组');
-    expect(err(importText('"x"'))).toBe('导入内容必须是 JSON 数组');
+    expect(err(importText('{"routes":[]}'))).toBe('机器人路径 version 必须为数字 2');
+    expect(err(importText('3'))).toBe('机器人路径必须是 JSON 数组或 version 2 路径对象');
+    expect(err(importText('null'))).toBe('机器人路径必须是 JSON 数组或 version 2 路径对象');
+    expect(err(importText('"x"'))).toBe('机器人路径必须是 JSON 数组或 version 2 路径对象');
   });
 
   it('线格式错误透传 WireError 文案', () => {
@@ -166,35 +167,102 @@ describe('importText 错误信息', () => {
   });
 });
 
+describe('全局切线速度联动', () => {
+  const speed = (tangentSpeedRatio: number) => ({ ...DEFAULT_TANGENT_SPEED_SETTINGS, tangentSpeedRatio });
+  const a = makeNode({ x: 24, y: 0, dx: -3, dy: 4, endSpeed: 1, delayAfterArrive: 1, brakeZoneIn: 12 });
+  const b = makeNode({ x: 48, y: 0, dx: 6, dy: 8, maxSpeed: 12, brakeZoneIn: 0 });
+  const head = makeNode({ x: 0, y: 0, dx: 9, endSpeed: 9, brakeZoneIn: 3 });
+  const tail = makeNode({ x: 60, y: 0, dx: 9, endSpeed: 9 });
+  const routeWith = (...middle: ControlNode[]) => [head, ...middle, tail];
+
+  it('空路线不变，单点和首尾强制归零；重排后按新位置停车，不污染节点预设', () => {
+    const endSpeeds = (points: ControlNode[]) => applyTangentSpeeds(points, speed(1)).map((n) => n.endSpeed);
+    expect(endSpeeds([])).toEqual([]);
+    expect(endSpeeds([head])).toEqual([0]);
+    expect(endSpeeds([head, tail])).toEqual([0, 0]);
+    expect(endSpeeds([head, tail, a])).toEqual([0, 9, 0]);
+    expect(endSpeeds([tail, head, a])).toEqual([0, 9, 0]);
+    expect(applyTangentSpeeds([head, tail], speed(1))[0]).toMatchObject({ dx: 9, brakeZoneIn: 3, endSpeed: 0 });
+    expect(head).not.toHaveProperty('stopAtNode');
+    expect(tail).not.toHaveProperty('stopAtNode');
+  });
+
+  it('忽略旧逐点比例和固定速度；所有节点使用同一比例，限速不改切线', () => {
+    const legacy = ok(importValue([{ ...a, tangentSpeedRatio: 0 }, { ...b, tangentSpeedRatio: 8 }])).routes[0]!.points;
+    expect(legacy[0]).not.toHaveProperty('tangentSpeedRatio');
+    const route = routeWith(...legacy);
+    const first = applyTangentSpeeds(route, speed(0.5));
+    expect(first.map((n) => n.endSpeed)).toEqual([0, 2.5, 5, 0]);
+    const second = applyTangentSpeeds(route, speed(2));
+    expect(second.map((n) => n.endSpeed)).toEqual([0, 10, 12, 0]);
+    expect(second[2]).toMatchObject({ dx: 6, dy: 8 });
+    expect(legacy[0]!.endSpeed).toBe(1);
+    expect(applyTangentSpeeds(route, speed(0)).map((n) => n.endSpeed)).toEqual([0, 0, 0, 0]);
+    expect(isNonNegativeFiniteNumber(0.5)).toBe(true);
+    for (const bad of [-1, NaN, Infinity, '', null]) expect(isNonNegativeFiniteNumber(bad)).toBe(false);
+  });
+
+  it('静默截断超限甚至溢出的速度，保存和线格式校验不受影响', () => {
+    const options = { tangentSpeedRatio: Number.MAX_VALUE, maxEstimatedSpeed: 20 };
+    const prepared = applyTangentSpeeds(routeWith(a, b, { ...a, stopAtNode: true }), options);
+    expect(prepared.map((n) => n.endSpeed)).toEqual([0, 20, 12, 0, 0]);
+    expect(prepared[1]).toMatchObject({ dx: -3, dy: 4, brakeZoneIn: 12 });
+    expect(prepared[1]).not.toHaveProperty('maxSpeed');
+    expect(prepared[2]).toMatchObject({ dx: 6, dy: 8, maxSpeed: 12 });
+    expect(validateNodes(prepared)).toEqual([]);
+    const wire = JSON.parse(exportRobotWireJson(prepared));
+    expect(wire.frames[1]).toMatchObject({ endSpeed: 20 });
+    expect(validateRobotFrames(wire)).toEqual([]);
+  });
+
+  it('存档保留停车节点，线格式只发速度；手动制动和自动制动均合法', () => {
+    const stop = { ...a, stopAtNode: true };
+    const doc = wrapRoutes([{ name: '联动', points: [a, b, stop] }]);
+    expect(parseRoutesDoc(serializeRoutesDoc(doc))).toStrictEqual(doc);
+    expect(encodeStoredNode(stop)).toHaveProperty('stopAtNode', true);
+    const prepared = applyTangentSpeeds(routeWith(a, b, stop), speed(2));
+    expect(validateNodes(prepared)).toEqual([]);
+    const wire = encodeRobotRoute(prepared);
+    expect(wire.frames[1]).toMatchObject({ endSpeed: 10, brakeZoneIn: 12 });
+    expect(wire.frames[3]).not.toHaveProperty('brakeZoneIn');
+    expect(wire.frames[4]).toHaveProperty('endSpeed', 0);
+    expect(wire.frames[4]).not.toHaveProperty('stopAtNode');
+    expect(wire.frames[0]).toHaveProperty('endSpeed', 0);
+    expect(wire.frames.at(-1)).toHaveProperty('endSpeed', 0);
+    expect(validateRobotFrames(wire)).toEqual([]);
+    expect(canonicalRoute(prepared)).toBe(canonicalRoute(decodeRobotRoute(wire)));
+  });
+});
+
 describe('导出函数', () => {
   const nodes: ControlNode[] = [
     makeNode({ x: 0, y: 0, delayAfterArrive: 1.5, marker: 'A' }),
     makeNode({ x: 20, y: 5, duration: 2, delayAfterArrive: 2.5, endSpeed: 0, brakeZoneIn: 10, maxSpeed: 24 }),
   ];
 
-  it('exportRouteJson：默认缩进 2 空格，裸节点含 delayAfterArrive，可被导入识别为 nodes', () => {
+  it('exportRouteJson：默认缩进 2 空格，v2 wrapper 与机器人导出一致', () => {
     const text = exportRouteJson(nodes);
-    expect(text).toBe(JSON.stringify(nodes.map(encodeStoredNode), null, 2));
-    expect(text).toContain('\n  {');
-    expect(text).toContain('"delayAfterArrive": 1.5');
-    expect(text).not.toContain('"wait"');
+    expect(text).toBe(JSON.stringify(encodeRobotRoute(nodes), null, 2));
+    expect(text).toContain('\n  "version": 2');
+    expect(text).not.toContain('delayAfterArrive');
+    expect(text).toContain('"wait": 1.5');
     const r = ok(importText(text));
-    expect(r.kind).toBe('nodes');
+    expect(r.kind).toBe('wire');
     expect(r.routes[0]!.points).toStrictEqual(nodes);
   });
 
   it('exportRouteJson(pretty=false) 为紧凑文本', () => {
     const text = exportRouteJson(nodes, false);
     expect(text).not.toContain('\n');
-    expect(text.startsWith('[{"x":0,"dx":0,"y":0,"dy":0')).toBe(true);
-    expect(JSON.parse(text)).toHaveLength(2);
+    expect(JSON.parse(text)).toEqual(encodeRobotRoute(nodes));
+    expect(text).toBe(exportRobotWireJson(nodes));
   });
 
   it('exportRobotWireJson：默认紧凑，wait 帧，无 delayAfterArrive，可被导入识别为 wire', () => {
     const text = exportRobotWireJson(nodes);
     expect(text).not.toContain('\n');
     expect(text).not.toContain('delayAfterArrive');
-    const frames = JSON.parse(text) as Array<Record<string, unknown>>;
+    const frames = (JSON.parse(text) as { version: 2; frames: Array<Record<string, unknown>> }).frames;
     expect(frames).toHaveLength(4);
     expect(frames[1]).toEqual({ wait: 1.5 });
     expect(frames[3]).toEqual({ wait: 2.5 });
@@ -227,8 +295,8 @@ describe('导出函数', () => {
 
   it('导出空路径列表', () => {
     expect(exportArchiveJson([], false)).toBe('[{"robotName":"default","routes":[]}]');
-    expect(exportRouteJson([], false)).toBe('[]');
-    expect(exportRobotWireJson([])).toBe('[]');
+    expect(exportRouteJson([], false)).toBe('{"version":2,"frames":[]}');
+    expect(exportRobotWireJson([])).toBe('{"version":2,"frames":[]}');
   });
 });
 
@@ -255,7 +323,7 @@ describe('encodeRoutesDoc / parseRoutesDoc（localStorage robot_routes 格式）
     {
       robotName: 'default',
       routes: [
-        { name: 'A', points: [makeNode({ x: 0, y: 0, delayAfterArrive: 1 }), makeNode({ x: 5, y: 5, maxSpeed: 12 })] },
+        { name: 'A', points: [makeNode({ x: 0, y: 0, delayAfterArrive: 1 }), makeNode({ x: 5, y: 5, maxSpeed: 12, brakeZoneIn: 0 })] },
         { name: '空', points: [] },
       ],
     },
@@ -264,14 +332,14 @@ describe('encodeRoutesDoc / parseRoutesDoc（localStorage robot_routes 格式）
   it('存储格式：[{robotName, routes:[{name, points}]}]，点含 delayAfterArrive', () => {
     const enc = encodeRoutesDoc(doc) as Array<{ robotName: string; routes: Array<{ name: string; points: Array<Record<string, unknown>> }> }>;
     expect(Object.keys(enc[0]!)).toEqual(['robotName', 'routes']);
-    expect(Object.keys(enc[0]!.routes[0]!)).toEqual(['name', 'points']);
+    expect(Object.keys(enc[0]!.routes[0]!)).toEqual(['name', 'version', 'points']);
     expect(Object.keys(enc[0]!.routes[0]!.points[0]!)).toEqual([
-      'x', 'dx', 'y', 'dy', 'heading', 'dHeading', 'duration', 'marker', 'command', 'commandParams',
-      'delayAfterArrive', 'maxPower', 'brakeZoneIn',
+      'x', 'dx', 'y', 'dy', 'heading', 'dHeading', 'duration', 'marker', 'commands',
+      'delayAfterArrive', 'maxPower',
     ]);
     expect(enc[0]!.routes[0]!.points[0]!['delayAfterArrive']).toBe(1);
     expect(Object.keys(enc[0]!.routes[0]!.points[1]!)).toEqual([
-      'x', 'dx', 'y', 'dy', 'heading', 'dHeading', 'duration', 'marker', 'command', 'commandParams',
+      'x', 'dx', 'y', 'dy', 'heading', 'dHeading', 'duration', 'marker', 'commands',
       'delayAfterArrive', 'maxPower', 'maxSpeed', 'brakeZoneIn',
     ]);
   });

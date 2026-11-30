@@ -36,6 +36,34 @@ async function connected(): Promise<{ robot: MockRobotServer; client: RobotApiCl
   return s;
 }
 
+describe('runtime tuning', () => {
+  it('exposes annotated fields, patches live values and resets without affecting defaults', async () => {
+    const { robot, client } = await connected();
+    const before = ok(await client.tuning());
+    const brake = before.fields.find((f) => f.name === 'Auto.SAFE_BRAKE_DECEL');
+    expect(brake?.value).toBe(30);
+    expect(brake?.defaultValue).toBe(30);
+    const patched = ok(await client.patchTuning({ 'Auto.SAFE_BRAKE_DECEL': 35.5 }, before.revision));
+    expect(patched.fields.find((f) => f.name === brake?.name)?.value).toBe(35.5);
+    expect(patched.fields.find((f) => f.name === brake?.name)?.defaultValue).toBe(30);
+    expect(robot.requests.at(-1)?.method).toBe('PATCH');
+    const restored = ok(await client.resetTuning(patched.revision));
+    expect(restored.fields.find((f) => f.name === brake?.name)?.value).toBe(30);
+  });
+
+  it('rejects stale and invalid batches without partially changing fields', async () => {
+    const { client } = await connected();
+    const initial = ok(await client.tuning());
+    expect(httpFail(await client.patchTuning({ 'Auto.K_CROSS_P': 0.2 }, initial.revision + 1)).status).toBe(409);
+    expect(httpFail(await client.patchTuning({
+      'Auto.K_CROSS_P': 0.2, 'Auto.ARC_SAMPLES': 3.5,
+    }, initial.revision)).status).toBe(400);
+    const again = ok(await client.tuning());
+    expect(again.revision).toBe(initial.revision);
+    expect(again.fields.find((f) => f.name === 'Auto.K_CROSS_P')?.value).toBe(0.1);
+  });
+});
+
 describe('session', () => {
   it('opens a session on the exact v2 endpoint and stores the token', async () => {
     const { robot, client } = await setup();
@@ -255,13 +283,24 @@ describe('routes', () => {
   it('an invalid spline is rejected locally before any HTTP PUT', async () => {
     const { robot, client } = await connected();
     const before = robot.requests.length;
-    const err = fail(await client.putRoute('Auto', '[{"x":1,"y":2,"endSpeed":0}]', 0));
+    const err = fail(await client.putRoute('Auto', '[{"x":1,"y":2,"endSpeed":0,"brakeZoneIn":0}]', 0));
     expect(err.kind).toBe('contract');
     expect(err.message).toContain('制动区');
     expect(robot.requests).toHaveLength(before);
     expect(fail(await client.putRoute('Auto', '[]', 0)).kind).toBe('contract');
     expect(fail(await client.putRoute('Auto', 'not json', 0)).kind).toBe('contract');
     expect(robot.requests).toHaveLength(before);
+  });
+
+  it('uploads automatic braking without a brakeZoneIn field', async () => {
+    const { robot, client } = await connected();
+    const nodes = [makeNode({ x: 0, y: 0 }), makeNode({ x: 20, y: 0, endSpeed: 0 })];
+    ok(await client.putRouteNodes('AutoBrake', nodes, 0));
+    const frames = (JSON.parse(robot.getRoute('AutoBrake')?.json ?? '{}') as { frames: Array<Record<string, unknown>> }).frames;
+    expect(frames[1]).toMatchObject({ x: 20, endSpeed: 0 });
+    expect(frames[1]).not.toHaveProperty('brakeZoneIn');
+    const downloaded = (JSON.parse(ok(await client.getRoute('AutoBrake')).json) as { frames: Array<Record<string, unknown>> }).frames;
+    expect(downloaded[1]).not.toHaveProperty('brakeZoneIn');
   });
 
   it('revisions must be non-negative integers', async () => {
@@ -271,11 +310,29 @@ describe('routes', () => {
     await expect(client.initOpMode('A', Number.NaN)).rejects.toThrow(RangeError);
   });
 
+  it('v2 commands upload preserves order and rejects invalid names/params locally', async () => {
+    const { robot, client } = await connected();
+    const commands = [{ name: 'auto.shoot', params: ['3200', '500', '250'] }, { name: 'auto.waitMillis', params: ['100'] }];
+    ok(await client.putRouteNodes('Commands', [makeNode({ x: 0, y: 0, commands })], 0));
+    expect(JSON.parse(robot.getRoute('Commands')!.json)).toMatchObject({ version: 2, frames: [{ commands }] });
+    const before = robot.requests.length;
+    for (const extra of [
+      { commands: [{ name: '' }] }, { commands: [{ name: 'shoot', params: [1] }] },
+      { command: 'old', commands: [{ name: 'new' }] },
+    ]) {
+      expect(fail(await client.putRoute('Bad', JSON.stringify({ version: 2, frames: [{ x: 0, y: 0, ...extra }] }), 0)).kind).toBe('contract');
+    }
+    for (const version of [1, 3, '2']) {
+      expect(fail(await client.putRoute('Bad', JSON.stringify({ version, frames: [{ x: 0, y: 0 }] }), 0)).kind).toBe('contract');
+    }
+    expect(robot.requests).toHaveLength(before);
+  });
+
   it('putRouteNodes encodes nodes to the robot wire format', async () => {
     const { robot, client } = await connected();
     const nodes = [makeNode({ x: 0, y: 0, duration: 0 }), makeNode({ x: 10, y: 5, dx: 3, duration: 2, delayAfterArrive: 0.5 })];
     ok(await client.putRouteNodes('N', nodes, 0));
-    const frames = JSON.parse(robot.getRoute('N')?.json ?? '[]') as Array<Record<string, unknown>>;
+    const frames = (JSON.parse(robot.getRoute('N')?.json ?? '{}') as { frames: Array<Record<string, unknown>> }).frames;
     expect(frames).toHaveLength(3); // 2 points + 1 wait frame
     expect(frames[1]).toMatchObject({ x: 10, y: 5, dx: 3, duration: 2 });
     expect(frames[2]).toEqual({ wait: 0.5 });
