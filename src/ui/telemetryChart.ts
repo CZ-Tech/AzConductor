@@ -21,6 +21,24 @@ export function numericTelemetry(frame: TelemetryFrame): { fields: NumericField[
   return { fields, values };
 }
 
+export interface TextLine { label: string; text: string }
+
+/**
+ * Non-numeric telemetry in frame order: caption-only lines (the way `addLine("...")` shows
+ * free text on the Driver Station) and text/boolean items, using the pre-formatted `text`.
+ */
+export function textTelemetry(frame: TelemetryFrame): TextLine[] {
+  const rows: TextLine[] = [];
+  for (const line of frame.lines) {
+    if (line.items.length === 0 && line.caption) rows.push({ label: '', text: line.caption });
+    for (const item of line.items) {
+      if (item.type === 'number') continue;
+      rows.push({ label: [line.caption, item.caption].filter(Boolean).join(' / '), text: item.text });
+    }
+  }
+  return rows;
+}
+
 export function telemetryAxes(samples: readonly TelemetrySample[], key: string) {
   let min = 0, max = 0;
   for (const s of samples) {

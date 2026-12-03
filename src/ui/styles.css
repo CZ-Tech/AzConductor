@@ -514,6 +514,12 @@ button.stop:hover:not(:disabled) { background: color-mix(in srgb, var(--danger-s
 .telemetry-options label { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
 .telemetry-options input { flex: none; }
 .telemetry-panel .run-chart { margin-top: 10px; }
+.telemetry-text { margin-top: 10px; font-size: 13px; }
+.telemetry-text summary { cursor: pointer; }
+.telemetry-text ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
+.telemetry-text li { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px; align-items: baseline; }
+.telemetry-text li .muted { font-size: 11.5px; color: var(--ink-3); }
+.telemetry-text li .mono { overflow-wrap: anywhere; }
 .run-route { flex: none; font-size: 13px; }
 .run-route select { min-height: 34px; }
 .run-tasks { font-size: 13px; }

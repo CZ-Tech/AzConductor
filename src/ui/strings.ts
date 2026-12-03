@@ -255,6 +255,7 @@ export const S = {
     telemetryPlot: {
       title: '实时遥测曲线',
       hint: '勾选任意数值遥测绘图；运行时记录，停止后保留，下一次运行自动清空。最多保留最近 3000 帧。',
+      textTitle: '遥测文本',
       empty: '等待机器人上报数值遥测（需支持 telemetry 的固件）',
       clear: '清空曲线',
       pick: (n: number) => `选择遥测字段（已选 ${n} 项）`,
