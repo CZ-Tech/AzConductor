@@ -108,9 +108,17 @@ for (const [tag, vp, dark] of [['d', { width: 1280, height: 800 }, false], ['m',
   await sleep(5000);
   await shot(page, `${tag}-run-running`);
   // 遥测与调试：运行中切过去，参数（全部展开）、路径误差与遥测曲线同页
+  robot.publishTelemetry([{ caption: null, items: [
+    { caption: 'pCross', text: '-0.75', type: 'number', value: -0.75 },
+    { caption: 'pTangent', text: '0.125', type: 'number', value: 0.125 },
+  ] }]);
   await page.getByRole('link', { name: '遥测与调试', exact: true }).click();
   await page.waitForSelector('.debug');
   await sleep(800);
+  const options = page.locator('.telemetry-options input');
+  await options.nth(0).check();
+  await options.nth(1).check();
+  await sleep(600);
   await shot(page, `${tag}-telemetry`);
   // 勾选“展示到运行页”：三个板块同时固定到运行页右侧
   for (const sel of ['.tuning-panel .pin-run input', '.debug-chart .pin-run input', '.telemetry-panel .pin-run input']) {
