@@ -9,6 +9,10 @@ import { toast } from '../components/dialogs';
 import { openConnectionDialog } from '../components/connection';
 import { CommandPanel } from '../components/commandPanel';
 import { useReferenceRoute, useRetainedSubject } from '../runReference';
+import { referenceName, setReferenceLine } from '../diagnostics';
+import { TuningPanel } from '../components/tuningPanel';
+import { ErrorChart } from '../components/errorChart';
+import { TelemetryPanel } from '../components/telemetryPanel';
 import { IconPlay, IconStop, IconTerminal } from '../components/icons';
 import { describeApiError, isHttpError } from '../../net/transport';
 import { S } from '../strings';
@@ -54,6 +58,12 @@ export function RunView() {
   const { nodes, error } = useReferenceRoute(routeName, routeRevision);
   const core = useMemo(() => (nodes ? new RouteCore(nodes) : null), [nodes]);
   const line = useMemo<Vec2[]>(() => (nodes && nodes.length > 0 ? polyline(nodes, Math.max(20, Math.ceil(720 / Math.max(1, nodes.length - 1)))) : []), [nodes]);
+
+  // 参考路径与误差基准由运行页决定：遥测页只读，两处永远一致。
+  useEffect(() => {
+    referenceName.value = routeName;
+    setReferenceLine(line);
+  }, [routeName, line]);
 
   // ---------- 实际轨迹采样（误差采样已移到遥测页） ----------
   const trail = useRef<string[]>([]);
@@ -116,6 +126,17 @@ export function RunView() {
 
   const liveError = p && line.length > 0 ? pathError({ x: p.x, y: p.y }, line) : NaN;
   const num = (v: number | undefined, d: number) => (v !== undefined && Number.isFinite(v) ? v.toFixed(d) : '--');
+
+  // 在“遥测与调试”里勾选“展示到运行页”的板块；用 useMemo 固定 vnode，
+  // 位姿每帧更新时不会连带重渲染这些面板（它们自己订阅诊断信号）。
+  const panels = settings.value.runPanels;
+  const pinned = useMemo(() => (
+    <>
+      {panels.tuning && <TuningPanel compact />}
+      {panels.error && <ErrorChart />}
+      {panels.telemetry && <TelemetryPanel />}
+    </>
+  ), [panels.tuning, panels.error, panels.telemetry]);
 
   return (
     <div class="run">
@@ -184,6 +205,7 @@ export function RunView() {
           )}
           {subject && <div class="muted run-route">{S.run.referenceRoute(subject)}</div>}
           {error && <div class="banner bad">{error}</div>}
+          {pinned}
           <div class="run-tasks">
             <strong>{S.run.tasks}</strong>
             {tasks.length === 0 ? <div class="muted">{S.run.noTasks}</div> : (

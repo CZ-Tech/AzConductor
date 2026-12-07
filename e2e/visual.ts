@@ -107,12 +107,22 @@ for (const [tag, vp, dark] of [['d', { width: 1280, height: 800 }, false], ['m',
   await page.getByRole('button', { name: 'START', exact: true }).click();
   await sleep(5000);
   await shot(page, `${tag}-run-running`);
-  // 遥测与调试：运行中切过去，参数、路径误差与遥测曲线同页
+  // 遥测与调试：运行中切过去，参数（全部展开）、路径误差与遥测曲线同页
   await page.getByRole('link', { name: '遥测与调试', exact: true }).click();
   await page.waitForSelector('.debug');
-  await page.locator('.tuning-toggle').click();
   await sleep(800);
   await shot(page, `${tag}-telemetry`);
+  // 勾选“展示到运行页”：三个板块同时固定到运行页右侧
+  for (const sel of ['.tuning-panel .pin-run input', '.debug-chart .pin-run input', '.telemetry-panel .pin-run input']) {
+    await page.locator(sel).check();
+  }
+  await page.getByRole('link', { name: '运行', exact: true }).click();
+  await sleep(600);
+  await shot(page, `${tag}-run-pinned`);
+  await page.getByRole('link', { name: '遥测与调试', exact: true }).click();
+  for (const sel of ['.tuning-panel .pin-run input', '.debug-chart .pin-run input', '.telemetry-panel .pin-run input']) {
+    await page.locator(sel).uncheck();
+  }
   await page.getByRole('link', { name: '运行', exact: true }).click();
   await page.getByRole('button', { name: 'STOP', exact: true }).click();
   await sleep(500);

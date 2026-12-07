@@ -576,7 +576,9 @@ async function main() {
       { caption: 'status', text: 'ready', type: 'text', value: null },
     ] }]);
     await page.goto(`http://localhost:${PORT}/#/run`);
-    const telemetry = page.locator('.telemetry-panel');
+    // 两个选项卡同时挂载，所以定位一律限定在可见的那个面板内
+    const telemetry = page.locator('.view-pane:not([hidden]) .telemetry-panel');
+    const debug = page.locator('.view-pane:not([hidden]) .debug');
     // 选项卡切换用真实导航链接，避免整页重载丢失本次运行的采样
     const go = (name: string) => page.getByRole('link', { name, exact: true }).click();
     check(await until(async () => (await page.locator('.topbar nav a[aria-current=page]').innerText()) === '运行', 'nav current'), '运行页导航高亮「运行」');
@@ -594,15 +596,15 @@ async function main() {
     // 遥测与调试页：自动驾驶参数与曲线集中在这里；切换选项卡不卸载运行页。
     await go('遥测与调试');
     check(await until(async () => (await page.locator('.topbar nav a[aria-current=page]').innerText()) === '遥测与调试', 'debug nav current'), '遥测页导航高亮「遥测与调试」');
-    check(await until(async () => await telemetry.locator('input[type=checkbox]').count() === 2, 'numeric telemetry fields'), '遥测面板动态列出数值字段，不将文本当数值');
-    check(await telemetry.locator('input:checked').count() === 0 && await telemetry.locator('canvas').count() === 0, '遥测默认不选择任何字段');
+    check(await until(async () => await telemetry.locator('.telemetry-options input[type=checkbox]').count() === 2, 'numeric telemetry fields'), '遥测面板动态列出数值字段，不将文本当数值');
+    check(await telemetry.locator('.telemetry-options input:checked').count() === 0 && await telemetry.locator('canvas').count() === 0, '遥测默认不选择任何字段');
     await telemetry.getByLabel('pCross', { exact: true }).check();
     await telemetry.getByLabel('pTangent', { exact: true }).check();
     check(await telemetry.locator('canvas').count() === 2, '可同时选择任意多个遥测字段绘图');
     // @AutoConfig fields are discovered from the robot at runtime, not hard-coded in the UI.
-    await page.locator('.tuning-toggle').click();
-    check(await until(async () => (await page.locator('.tuning-field').count()) >= 5, 'tuning fields'), '自动驾驶参数面板动态加载固件字段');
-    const brakeField = page.locator('.tuning-field', { hasText: 'Auto.SAFE_BRAKE_DECEL' });
+    check(await until(async () => (await debug.locator('.tuning-field').count()) >= 5, 'tuning fields'), '自动驾驶参数面板动态加载固件字段且无需展开');
+    check(await debug.locator('.tuning-toggle').count() === 0, '参数表不再有折叠按钮');
+    const brakeField = debug.locator('.tuning-field', { hasText: 'Auto.SAFE_BRAKE_DECEL' });
     const brakeInput = brakeField.locator('input');
     check((await brakeInput.inputValue()) === '30', '面板显示 Java 源码默认减速度');
     await brakeInput.fill('35.5');
@@ -642,7 +644,22 @@ async function main() {
     await go('遥测与调试');
     check(await until(async () => (await telemetry.locator('.run-chart-head .mono').allTextContents()).join(',') === '-0.75,0.125', 'live telemetry values'), '运行时接收真实遥测帧并显示正负值');
     check(await telemetry.locator('canvas').first().evaluate((c: HTMLCanvasElement) => c.width > 0 && c.height > 0), '实时遥测 Canvas 已绘制');
+
+    // “展示到运行页”：勾选后同一板块出现在运行页右侧，且读的是同一份采样
+    for (const sel of ['.tuning-panel .pin-run input', '.debug-chart .pin-run input', '.telemetry-panel .pin-run input']) {
+      await debug.locator(sel).check();
+    }
     await go('运行');
+    const pinnedSide = page.locator('.run-side');
+    check(await until(async () => await pinnedSide.locator('.telemetry-panel').count() === 1, 'pinned telemetry'), '勾选后运行页右侧显示实时遥测曲线');
+    check((await pinnedSide.locator('.telemetry-panel .run-chart-head .mono').allTextContents()).join(',') === '-0.75,0.125', '运行页与遥测页共用同一份采样');
+    check(await pinnedSide.locator('.tuning-field').count() >= 5 && await pinnedSide.locator('.error-chart canvas').count() === 1, '参数表与路径误差也能固定到运行页');
+    await go('遥测与调试');
+    for (const sel of ['.tuning-panel .pin-run input', '.debug-chart .pin-run input', '.telemetry-panel .pin-run input']) {
+      await debug.locator(sel).uncheck();
+    }
+    await go('运行');
+    check(await until(async () => await pinnedSide.locator('.run-chart, .tuning-panel, .telemetry-panel').count() === 0, 'unpinned'), '取消勾选后运行页恢复精简');
 
     // 带参数的指令：本地校验后才能运行
     check(await runBtn('shoot').isDisabled(), '必填参数未填时不可运行');
@@ -726,9 +743,9 @@ async function main() {
     await page.getByRole('button', { name: 'STOP', exact: true }).click();
     check(await until(async () => (await page.locator('.run-status').innerText()).includes('已停止'), 'cmd op stopped'), '结束 RemoteCommand Test');
     await go('遥测与调试');
-    check((await telemetry.locator('.run-chart-head .mono').allTextContents()).join(',') === '-0.75,0.125', '停止后保留遥测曲线和值');
+    check(await until(async () => (await telemetry.locator('.run-chart-head .mono').allTextContents()).join(',') === '-0.75,0.125', 'retained telemetry values'), '停止后保留遥测曲线和值');
     await telemetry.getByRole('button', { name: '清空曲线' }).click();
-    check((await telemetry.locator('.run-chart-head .mono').allTextContents()).every(v => v === '--'), '支持手动清空遥测曲线');
+    check(await until(async () => (await telemetry.locator('.run-chart-head .mono').allTextContents()).every(v => v === '--'), 'cleared'), '支持手动清空遥测曲线');
     await go('运行');
     check(await until(() => runBtn('intakeOn').isDisabled(), 'cmd off after stop'), 'OpMode 结束后指令不可运行');
     const { name: opName, route: executedRoute } = robot.opModes[0]!;

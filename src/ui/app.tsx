@@ -3,6 +3,7 @@ import { RoutesView } from './views/routes';
 import { EditorView } from './views/editor';
 import { RunView } from './views/run';
 import { TelemetryView } from './views/telemetry';
+import { DiagnosticsDriver } from './diagnostics';
 import { pwaStatus } from './pwa';
 import { DialogHost } from './components/dialogs';
 import { ConnButton } from './components/connection';
@@ -55,6 +56,7 @@ export function App() {
         {r.name === 'edit' && <EditorView name={r.route} />}
         {live && (
           <>
+            <DiagnosticsDriver />
             <div class="view-pane" hidden={r.name !== 'run'}><RunView /></div>
             <div class="view-pane" hidden={r.name !== 'telemetry'}><TelemetryView /></div>
           </>
