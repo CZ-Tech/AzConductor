@@ -107,6 +107,13 @@ for (const [tag, vp, dark] of [['d', { width: 1280, height: 800 }, false], ['m',
   await page.getByRole('button', { name: 'START', exact: true }).click();
   await sleep(5000);
   await shot(page, `${tag}-run-running`);
+  // 遥测与调试：运行中切过去，参数、路径误差与遥测曲线同页
+  await page.getByRole('link', { name: '遥测与调试', exact: true }).click();
+  await page.waitForSelector('.debug');
+  await page.locator('.tuning-toggle').click();
+  await sleep(800);
+  await shot(page, `${tag}-telemetry`);
+  await page.getByRole('link', { name: '运行', exact: true }).click();
   await page.getByRole('button', { name: 'STOP', exact: true }).click();
   await sleep(500);
   await ctx.close();

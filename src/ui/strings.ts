@@ -1,7 +1,7 @@
 /** 界面文字集中管理（目前仅中文）。 */
 export const S = {
   appName: 'AzConductor',
-  nav: { routes: '路径', run: '运行' },
+  nav: { routes: '路径', run: '运行', telemetry: '遥测与调试' },
   connection: {
     idle: '未连接',
     noAddress: '未配置地址',
@@ -252,7 +252,19 @@ export const S = {
     tasks: '任务列表',
     previewArrival: (seconds: string) => `预览到点时间 ${seconds}s`,
     noTasks: '暂无任务',
-    telemetryPlot: {
+    map: '场地地图',
+    stateChanged: '机器人状态已变化，已刷新',
+    actionFailed: (m: string) => `操作失败：${m}`,
+  },
+  telemetry: {
+    title: '遥测与调试',
+    hint: '连接机器人后可实时调整自动驾驶参数，并查看路径误差与遥测曲线；参数只写入机器人运行内存，重启机器人程序后恢复源码默认值。',
+    notConnected: '未连接机器人，参数与曲线在连接后可用。',
+    reference: (n: string) => `参考路径：${n}`,
+    noReference: '未选择参考路径：在运行页选择参考路径或启动路径后，这里开始采样。',
+    errorChart: '路径误差',
+    errorPeak: (v: number) => `峰值 ${v.toFixed(2)} in`,
+    plot: {
       title: '实时遥测曲线',
       hint: '勾选任意数值遥测绘图；运行时记录，停止后保留，下一次运行自动清空。最多保留最近 3000 帧。',
       textTitle: '遥测文本',
@@ -261,10 +273,5 @@ export const S = {
       pick: (n: number) => `选择遥测字段（已选 ${n} 项）`,
       chart: (name: string) => `${name} 实时遥测曲线`,
     },
-    errorChart: '路径误差',
-    errorPeak: (v: number) => `峰值 ${v.toFixed(2)} in`,
-    map: '场地地图',
-    stateChanged: '机器人状态已变化，已刷新',
-    actionFailed: (m: string) => `操作失败：${m}`,
   },
 } as const;

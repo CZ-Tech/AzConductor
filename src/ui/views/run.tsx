@@ -1,8 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { ControlNode } from '../../core/node';
-import { decodeRobotRoute } from '../../core/wire';
-import { RouteCore, pathError, polyline, type Vec2 } from '../../core/route';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { logicalToScreen } from '../../core/field';
+import { RouteCore, pathError, polyline, type Vec2 } from '../../core/route';
 import { connData, connState, getConnection, pose } from '../../state/session';
 import { opModes, refreshRobotData } from '../../state/robotData';
 import { settings, updateSettings } from '../../state/settings';
@@ -10,40 +8,13 @@ import { FieldSvg, PathCurve, RobotGlyph, px } from '../components/field';
 import { toast } from '../components/dialogs';
 import { openConnectionDialog } from '../components/connection';
 import { CommandPanel } from '../components/commandPanel';
-import { TuningPanel } from '../components/tuningPanel';
-import { TelemetryPanel } from '../components/telemetryPanel';
+import { useReferenceRoute, useRetainedSubject } from '../runReference';
 import { IconPlay, IconStop, IconTerminal } from '../components/icons';
 import { describeApiError, isHttpError } from '../../net/transport';
-import { drawErrorChart, type ErrorSample } from '../chart';
 import { S } from '../strings';
 
 const SAMPLE_MS = 100;
 const MAX_SAMPLES = 3000;
-
-/** 按名称加载地图当前使用的参考路径。 */
-function useReferenceRoute(name: string, revision: number) {
-  const [nodes, setNodes] = useState<ControlNode[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    setNodes(null);
-    setError(null);
-    const c = getConnection();
-    if (!name || !c || connState.value.kind !== 'connected') return;
-    void (async () => {
-      const r = await c.api.getRoute(name);
-      if (cancelled) return;
-      if (!r.ok) { setError(describeApiError(r.error)); return; }
-      try {
-        setNodes(decodeRobotRoute(JSON.parse(r.value.json)));
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [name, revision, connState.value.kind]);
-  return { nodes, error };
-}
 
 export function RunView() {
   const st = connState.value;
@@ -77,64 +48,28 @@ export function RunView() {
   const running = phase === 'RUNNING' || exec?.state === 'RUNNING';
   const subject = exec?.subject ?? null;
   const requestId = exec?.requestId;
-  const [retainedRoute, setRetainedRoute] = useState<string | null>(null);
-  const previousRun = useRef({ running, requestId });
-  useLayoutEffect(() => {
-    const previous = previousRun.current;
-    previousRun.current = { running, requestId };
-    if (subject) setRetainedRoute(subject);
-    // 执行结束可能先于 OpMode STOPPED 到达；只在新一轮开始时清除上一轮路径。
-    else if (running && (!previous.running || requestId !== previous.requestId)) setRetainedRoute(null);
-  }, [running, requestId, subject]);
+  const [retainedRoute, clearRetainedRoute] = useRetainedSubject(subject, running, requestId);
 
   const routeName = subject || retainedRoute || manualRoute;
   const { nodes, error } = useReferenceRoute(routeName, routeRevision);
   const core = useMemo(() => (nodes ? new RouteCore(nodes) : null), [nodes]);
   const line = useMemo<Vec2[]>(() => (nodes && nodes.length > 0 ? polyline(nodes, Math.max(20, Math.ceil(720 / Math.max(1, nodes.length - 1)))) : []), [nodes]);
 
-  // ---------- 误差采样 ----------
-  const samples = useRef<ErrorSample[]>([]);
+  // ---------- 实际轨迹采样（误差采样已移到遥测页） ----------
   const trail = useRef<string[]>([]);
-  const canvas = useRef<HTMLCanvasElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
-  const lineRef = useRef(line);
-  lineRef.current = line;
-  const startedAt = useRef(0);
-  const [peak, setPeak] = useState<number | null>(null);
   useEffect(() => {
     if (!running) return;
-    samples.current = [];
     trail.current = [];
-    setPeak(null);
-    startedAt.current = performance.now();
     const id = setInterval(() => {
       const cur = pose.peek();
-      const l = lineRef.current;
       if (!cur) return;
       const s = logicalToScreen(cur.x, cur.y);
       trail.current.push(`${s.sx},${s.sy}`);
       if (trail.current.length > MAX_SAMPLES) trail.current.shift();
-      if (l.length === 0) return;
-      const e = pathError({ x: cur.x, y: cur.y }, l);
-      if (!Number.isFinite(e)) return;
-      samples.current.push({ t: (performance.now() - startedAt.current) / 1000, e });
-      if (samples.current.length > MAX_SAMPLES) samples.current.shift();
-      setPeak((v) => (v === null || e > v ? e : v));
-      if (canvas.current) drawErrorChart(canvas.current, samples.current);
     }, SAMPLE_MS);
     return () => clearInterval(id);
   }, [running]);
-  useEffect(() => {
-    const c = canvas.current;
-    if (!c) return;
-    const redraw = () => drawErrorChart(c, samples.current);
-    redraw();
-    const ro = new ResizeObserver(redraw);
-    ro.observe(c);
-    const scheme = matchMedia('(prefers-color-scheme: dark)'); // Canvas 颜色不随 CSS 变量自动更新
-    scheme.addEventListener('change', redraw);
-    return () => { ro.disconnect(); scheme.removeEventListener('change', redraw); };
-  }, []);
 
   // ---------- OpMode 控制 ----------
   const autoNames = opModes.value.map((o) => o.name);
@@ -227,27 +162,18 @@ export function RunView() {
             <button class={canStart ? 'primary' : ''} disabled={!canStart || busy} onClick={() => void act('start')}><IconPlay />{S.run.start}</button>
             <button class="stop" disabled={!canStop || busy} onClick={() => void act('stop')}><IconStop />{S.run.stop}</button>
           </div>
-          <TuningPanel />
           <dl class="telemetry">
             <div><dt>{S.run.telemetry.x}</dt><dd>{num(p?.x, 2)}</dd></div>
             <div><dt>{S.run.telemetry.y}</dt><dd>{num(p?.y, 2)}</dd></div>
             <div><dt>{S.run.telemetry.heading}</dt><dd>{p ? `${num(p.heading, 1)}°` : '--'}</dd></div>
             <div><dt>{S.run.telemetry.error}</dt><dd>{num(liveError, 2)}</dd></div>
           </dl>
-          <div class="run-chart">
-            <div class="run-chart-head">
-              <strong>{S.run.errorChart}</strong>
-              {peak !== null && <span class="muted mono">{S.run.errorPeak(peak)}</span>}
-            </div>
-            <canvas ref={canvas} aria-label={S.run.errorChart} />
-          </div>
-          <TelemetryPanel running={connected && running} connected={connected} />
           {connected && !subject && (
             <div class="run-route">
               <label for="run-route">{S.run.pickRoute}</label>
               <select id="run-route" value={routeName} onChange={(e) => {
                 const v = (e.target as HTMLSelectElement).value;
-                setRetainedRoute(null);
+                clearRetainedRoute();
                 setManualRoute(v);
                 updateSettings({ lastRunRoute: v });
               }}>

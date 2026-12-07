@@ -3,11 +3,13 @@ import { signal } from '@preact/signals';
 export type Route =
   | { name: 'routes' }
   | { name: 'edit'; route: string }
-  | { name: 'run' };
+  | { name: 'run' }
+  | { name: 'telemetry' };
 
 export function parseHash(hash: string): Route {
   const h = hash.replace(/^#\/?/, '');
   if (h === 'run') return { name: 'run' };
+  if (h === 'telemetry') return { name: 'telemetry' };
   if (h.startsWith('edit/')) {
     try { return { name: 'edit', route: decodeURIComponent(h.slice(5)) }; } catch { /* fallthrough */ }
   }
@@ -18,6 +20,7 @@ export function hrefFor(r: Route): string {
   switch (r.name) {
     case 'routes': return '#/';
     case 'run': return '#/run';
+    case 'telemetry': return '#/telemetry';
     case 'edit': return `#/edit/${encodeURIComponent(r.route)}`;
   }
 }

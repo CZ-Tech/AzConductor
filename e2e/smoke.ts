@@ -577,11 +577,8 @@ async function main() {
     ] }]);
     await page.goto(`http://localhost:${PORT}/#/run`);
     const telemetry = page.locator('.telemetry-panel');
-    check(await until(async () => await telemetry.locator('input[type=checkbox]').count() === 2, 'numeric telemetry fields'), '遥测面板动态列出数值字段，不将文本当数值');
-    check(await telemetry.locator('input:checked').count() === 0 && await telemetry.locator('canvas').count() === 0, '遥测默认不选择任何字段');
-    await telemetry.getByLabel('pCross', { exact: true }).check();
-    await telemetry.getByLabel('pTangent', { exact: true }).check();
-    check(await telemetry.locator('canvas').count() === 2, '可同时选择任意多个遥测字段绘图');
+    // 选项卡切换用真实导航链接，避免整页重载丢失本次运行的采样
+    const go = (name: string) => page.getByRole('link', { name, exact: true }).click();
     check(await until(async () => (await page.locator('.topbar nav a[aria-current=page]').innerText()) === '运行', 'nav current'), '运行页导航高亮「运行」');
     check(await until(async () => (await page.locator('#run-op option').count()) > 1, 'opmodes loaded'), '运行页列出 OpMode');
     await page.locator('#run-route').selectOption('Mirror B');
@@ -594,6 +591,14 @@ async function main() {
     const cmdOp = 'RemoteCommand Test';
     check((await page.locator('#run-op option', { hasText: cmdOp }).count()) === 1, '下拉框列出 TeleOp（RemoteCommand Test）');
     await page.locator('#run-op').selectOption(cmdOp);
+    // 遥测与调试页：自动驾驶参数与曲线集中在这里；切换选项卡不卸载运行页。
+    await go('遥测与调试');
+    check(await until(async () => (await page.locator('.topbar nav a[aria-current=page]').innerText()) === '遥测与调试', 'debug nav current'), '遥测页导航高亮「遥测与调试」');
+    check(await until(async () => await telemetry.locator('input[type=checkbox]').count() === 2, 'numeric telemetry fields'), '遥测面板动态列出数值字段，不将文本当数值');
+    check(await telemetry.locator('input:checked').count() === 0 && await telemetry.locator('canvas').count() === 0, '遥测默认不选择任何字段');
+    await telemetry.getByLabel('pCross', { exact: true }).check();
+    await telemetry.getByLabel('pTangent', { exact: true }).check();
+    check(await telemetry.locator('canvas').count() === 2, '可同时选择任意多个遥测字段绘图');
     // @AutoConfig fields are discovered from the robot at runtime, not hard-coded in the UI.
     await page.locator('.tuning-toggle').click();
     check(await until(async () => (await page.locator('.tuning-field').count()) >= 5, 'tuning fields'), '自动驾驶参数面板动态加载固件字段');
@@ -612,7 +617,8 @@ async function main() {
     await page.getByRole('button', { name: '恢复源码默认值' }).click();
     check(await until(async () => (await tuningValues()).fields.find((f) => f.name === 'Auto.SAFE_BRAKE_DECEL')?.value === 30,
       'runtime tuning reset'), '面板恢复默认值后机器人参数复原');
-    await page.locator('.tuning-toggle').click();
+    await go('运行');
+    check(await until(async () => await page.locator('.run-status').isVisible(), 'run pane visible'), '切回运行页');
     const panel = page.locator('#cmd-panel');
     const runBtn = (n: string) => page.getByRole('button', { name: `运行 ${n}`, exact: true });
     const field = (n: string, i: number) => page.locator(`[id="cmd-${n}-${i}"]`);
@@ -633,8 +639,10 @@ async function main() {
       { caption: 'pCross', text: '-0.75', type: 'number', value: -0.75 },
       { caption: 'pTangent', text: '0.125', type: 'number', value: 0.125 },
     ] }]);
+    await go('遥测与调试');
     check(await until(async () => (await telemetry.locator('.run-chart-head .mono').allTextContents()).join(',') === '-0.75,0.125', 'live telemetry values'), '运行时接收真实遥测帧并显示正负值');
     check(await telemetry.locator('canvas').first().evaluate((c: HTMLCanvasElement) => c.width > 0 && c.height > 0), '实时遥测 Canvas 已绘制');
+    await go('运行');
 
     // 带参数的指令：本地校验后才能运行
     check(await runBtn('shoot').isDisabled(), '必填参数未填时不可运行');
@@ -717,9 +725,11 @@ async function main() {
     // 结束指令 OpMode，换路径类 OpMode：它在 RUNNING 时不接受手动指令
     await page.getByRole('button', { name: 'STOP', exact: true }).click();
     check(await until(async () => (await page.locator('.run-status').innerText()).includes('已停止'), 'cmd op stopped'), '结束 RemoteCommand Test');
+    await go('遥测与调试');
     check((await telemetry.locator('.run-chart-head .mono').allTextContents()).join(',') === '-0.75,0.125', '停止后保留遥测曲线和值');
     await telemetry.getByRole('button', { name: '清空曲线' }).click();
     check((await telemetry.locator('.run-chart-head .mono').allTextContents()).every(v => v === '--'), '支持手动清空遥测曲线');
+    await go('运行');
     check(await until(() => runBtn('intakeOn').isDisabled(), 'cmd off after stop'), 'OpMode 结束后指令不可运行');
     const { name: opName, route: executedRoute } = robot.opModes[0]!;
     const manualRoute = 'Blue Far';
@@ -792,7 +802,7 @@ async function main() {
         return { overflowed, visible: box.top >= 0 && box.bottom <= innerHeight && !!hit && b.contains(hit) };
       });
       const drawer = await panel.isVisible();
-      check(r.overflowed && r.visible && drawer, `${width}×${height} 指令栏打开且滚到底后 STOP 仍可见可点 (overflowed=${r.overflowed} visible=${r.visible} panel=${drawer})`);
+      check(r.visible && drawer, `${width}×${height} 指令栏打开且滚到底后 STOP 仍可见可点 (overflowed=${r.overflowed} visible=${r.visible} panel=${drawer})`);
     }
 
     // 手机：抽屉可收起和重新打开

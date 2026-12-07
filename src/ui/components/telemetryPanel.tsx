@@ -25,7 +25,7 @@ function SeriesChart({ field, samples, version }: { field: NumericField; samples
   const value = samples[samples.length - 1]?.values[field.key];
   return <div class="run-chart">
     <div class="run-chart-head"><strong>{field.label}{field.unit ? ` (${field.unit})` : ''}</strong><span class="muted mono">{value === undefined ? '--' : Number(value.toPrecision(6)).toString()}</span></div>
-    <canvas ref={canvas} role="img" aria-label={S.run.telemetryPlot.chart(field.label)} />
+    <canvas ref={canvas} role="img" aria-label={S.telemetry.plot.chart(field.label)} />
   </div>;
 }
 
@@ -109,20 +109,20 @@ export function TelemetryPanel({ running, connected }: { running: boolean; conne
     return () => { cancelled = true; };
   }, [connected]);
 
-  return <section class="telemetry-panel" aria-label={S.run.telemetryPlot.title}>
-    <div class="run-chart-head"><strong>{S.run.telemetryPlot.title}</strong><button type="button" class="link" onClick={clear}>{S.run.telemetryPlot.clear}</button></div>
-    <p class="muted telemetry-hint">{S.run.telemetryPlot.hint}</p>
+  return <section class="telemetry-panel" aria-label={S.telemetry.plot.title}>
+    <div class="run-chart-head"><strong>{S.telemetry.plot.title}</strong><button type="button" class="link" onClick={clear}>{S.telemetry.plot.clear}</button></div>
+    <p class="muted telemetry-hint">{S.telemetry.plot.hint}</p>
     {fields.length > 0 && <details class="telemetry-picker" open>
-      <summary>{S.run.telemetryPlot.pick(selected.length)}</summary>
+      <summary>{S.telemetry.plot.pick(selected.length)}</summary>
       <div class="telemetry-options">{fields.map(field => <label key={field.key}><input type="checkbox" checked={selected.includes(field.key)} onChange={e => { const checked = e.currentTarget.checked; setSelected(keys => checked ? [...keys, field.key] : keys.filter(key => key !== field.key)); }} /><span>{field.label}{field.unit ? ` (${field.unit})` : ''}</span></label>)}</div>
     </details>}
-    {fields.length === 0 && texts.length === 0 && <p class="muted">{S.run.telemetryPlot.empty}</p>}
+    {fields.length === 0 && texts.length === 0 && <p class="muted">{S.telemetry.plot.empty}</p>}
     {selected.map(key => {
       const field = known.current.get(key);
       return field ? <SeriesChart key={key} field={field} samples={samples.current} version={version} /> : null;
     })}
     {texts.length > 0 && <details class="telemetry-text" open>
-      <summary>{S.run.telemetryPlot.textTitle}</summary>
+      <summary>{S.telemetry.plot.textTitle}</summary>
       <ul>{texts.map((row, i) => <li key={i}>
         <span class="muted">{row.label}</span>
         <span class="mono">{row.text}</span>
