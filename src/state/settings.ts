@@ -11,6 +11,21 @@ export type RunPanel = 'tuning' | 'error' | 'telemetry';
 export type RunPanels = Record<RunPanel, boolean>;
 export const RUN_PANELS: readonly RunPanel[] = ['tuning', 'error', 'telemetry'];
 
+/** 仪表盘网格：12 列，行高 36px，间距 10px（与 dashboardLayout 的像素换算一致）。 */
+export const DASHBOARD_COLS = 12;
+export const DASHBOARD_MIN_W = 3;
+export const DASHBOARD_MIN_H = 4;
+
+/** 板块在 12 列网格里的位置与大小，单位是格。 */
+export interface PanelRect { x: number; y: number; w: number; h: number }
+export type DashboardLayout = Record<RunPanel, PanelRect>;
+
+export const DEFAULT_DASHBOARD_LAYOUT: DashboardLayout = {
+  tuning: { x: 0, y: 0, w: 5, h: 18 },
+  error: { x: 5, y: 0, w: 7, h: 9 },
+  telemetry: { x: 5, y: 9, w: 7, h: 9 },
+};
+
 export interface Settings extends TangentSpeedSettings {
   robotAddress: string;
   fieldMap: FieldMap;
@@ -18,18 +33,52 @@ export interface Settings extends TangentSpeedSettings {
   lastRunRoute: string;
   /** 勾选“展示到运行页”的板块；默认全部不显示，运行页保持精简 */
   runPanels: RunPanels;
+  /** “遥测与调试”页各板块的位置与大小 */
+  telemetryLayout: DashboardLayout;
 }
 
 const DEFAULT_RUN_PANELS: RunPanels = { tuning: false, error: false, telemetry: false };
 
 const DEFAULTS: Settings = {
   robotAddress: DEFAULT_ROBOT_ADDRESS, fieldMap: '27', lastRunRoute: '', runPanels: DEFAULT_RUN_PANELS,
+  telemetryLayout: DEFAULT_DASHBOARD_LAYOUT,
   ...DEFAULT_TANGENT_SPEED_SETTINGS,
 };
 
+function clampInt(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+function parseLayout(raw: unknown): DashboardLayout {
+  const out: DashboardLayout = {
+    tuning: { ...DEFAULT_DASHBOARD_LAYOUT.tuning },
+    error: { ...DEFAULT_DASHBOARD_LAYOUT.error },
+    telemetry: { ...DEFAULT_DASHBOARD_LAYOUT.telemetry },
+  };
+  if (!raw || typeof raw !== 'object') return out;
+  for (const key of RUN_PANELS) {
+    const item = (raw as Record<string, unknown>)[key];
+    if (!item || typeof item !== 'object') continue;
+    const { x, y, w, h } = item as Record<string, unknown>;
+    if (![x, y, w, h].every((v) => typeof v === 'number' && Number.isFinite(v))) continue;
+    const width = clampInt(w as number, DASHBOARD_MIN_W, DASHBOARD_COLS);
+    out[key] = {
+      x: clampInt(x as number, 0, DASHBOARD_COLS - width),
+      y: Math.max(0, Math.round(y as number)),
+      w: width,
+      h: Math.max(DASHBOARD_MIN_H, Math.round(h as number)),
+    };
+  }
+  return out;
+}
+
 function parseSettings(raw: string): Settings {
   const o = JSON.parse(raw) as Partial<Settings> | null;
-  const out: Settings = { ...DEFAULTS, runPanels: { ...DEFAULT_RUN_PANELS } };
+  const out: Settings = {
+    ...DEFAULTS,
+    runPanels: { ...DEFAULT_RUN_PANELS },
+    telemetryLayout: parseLayout(o?.telemetryLayout),
+  };
   if (typeof o?.robotAddress === 'string' && o.robotAddress.trim()) out.robotAddress = o.robotAddress.trim();
   if (o?.fieldMap === '26' || o?.fieldMap === '27') out.fieldMap = o.fieldMap;
   if (typeof o?.lastRunRoute === 'string') out.lastRunRoute = o.lastRunRoute;
@@ -43,7 +92,7 @@ function parseSettings(raw: string): Settings {
 }
 
 function load(): Settings {
-  const out = { ...DEFAULTS };
+  const out = { ...DEFAULTS, telemetryLayout: parseLayout(DEFAULT_DASHBOARD_LAYOUT) };
   try {
     const raw = kv.get(SETTINGS_KEY);
     if (raw) return parseSettings(raw);

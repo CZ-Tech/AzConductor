@@ -1,6 +1,7 @@
 /** 路径误差曲线。数据由 diagnostics 统一采样，运行页与遥测页可同时渲染同一份。 */
 import { useEffect, useRef } from 'preact/hooks';
 import { effect } from '@preact/signals';
+import type { ComponentChildren } from 'preact';
 import { drawErrorChart } from '../chart';
 import { errorPeak, errorSamples, errorTick } from '../diagnostics';
 import { PinToRun } from './pinToRun';
@@ -23,13 +24,13 @@ function useErrorCanvas() {
   return canvas;
 }
 
-function ErrorChart({ pinnable = false }: { pinnable?: boolean }) {
+function ErrorChart({ pinnable = false, grab }: { pinnable?: boolean; grab?: ComponentChildren }) {
   const canvas = useErrorCanvas();
   const peak = errorPeak.value;
   return (
     <div class="run-chart error-chart">
       <div class="run-chart-head">
-        <strong>{S.telemetry.errorChart}</strong>
+        <span class="panel-title">{grab}<strong>{S.telemetry.errorChart}</strong></span>
         <span class="run-chart-meta">
           {peak !== null && <span class="muted mono">{S.telemetry.errorPeak(peak)}</span>}
           {pinnable && <PinToRun panel="error" />}

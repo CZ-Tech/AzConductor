@@ -538,23 +538,58 @@ button.stop:hover:not(:disabled) { background: color-mix(in srgb, var(--danger-s
 .task-commands { flex-basis: 100%; margin: 0; padding-left: 24px; overflow-wrap: anywhere; }
 .task-commands li { padding: 3px 0; }
 
-/* ============ 遥测与调试页 ============ */
+/* ============ 遥测与调试页（可拖拽仪表盘） ============ */
 .debug { height: 100%; overflow: auto; background: var(--paper); padding: 16px 16px 28px; }
 .debug-inner { max-width: 1180px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
 .debug-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .debug-title h1 { margin: 0; font-size: 18px; font-weight: 650; }
 .debug-title p { margin: 4px 0 0; max-width: 66ch; font-size: 12.5px; line-height: 1.55; }
 .debug-state { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-.debug-grid { display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 1fr); gap: 14px; align-items: start; }
-.debug-col { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.debug-route { margin-top: 2px; font-size: 12px; overflow-wrap: anywhere; }
 /* 遥测与调试页是专门的看图页面，曲线比运行页侧栏画得更高 */
 .debug .run-chart canvas { height: 200px; }
-.debug-route { margin-top: 6px; font-size: 12px; overflow-wrap: anywhere; }
-@media (max-width: 900px) {
-  .debug-grid { grid-template-columns: minmax(0, 1fr); }
+
+/* 12 列绝对定位网格：板块可自由拖动、缩放，窄屏改为单列堆叠 */
+.dash-board { position: relative; width: 100%; }
+.dash-item {
+  position: absolute; display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  background: var(--paper); border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: var(--shadow-1); overflow: hidden;
 }
+.dash-stack { display: flex; flex-direction: column; gap: 14px; }
+.dash-stack .dash-item { position: static; width: auto; height: auto; }
+.dash-item > section { flex: 1; min-height: 0; display: flex; flex-direction: column; margin: 0; border: 0; border-radius: 0; padding: 0; }
+.dash-item .run-chart-head { align-items: center; padding: 10px 12px 8px; margin: 0; }
+.panel-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.dash-item .tuning-content { flex: 1; min-height: 0; overflow: auto; padding: 0 12px 12px; }
+.dash-item .telemetry-panel { border-top: 0; padding-top: 0; }
+.dash-item .telemetry-body { flex: 1; min-height: 0; overflow: auto; padding: 0 12px 12px; }
+.dash-item .error-chart { flex: 1; min-height: 0; height: auto; display: flex; flex-direction: column; padding: 0 12px 12px; }
+.dash-item .error-chart canvas { flex: 1; height: auto; min-height: 120px; }
+.dash-stack .error-chart { height: auto; }
+.dash-stack .error-chart canvas { height: 200px; }
+.dash-grab {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px;
+  background: transparent; color: var(--ink-3); cursor: grab; touch-action: none;
+}
+.dash-grab:hover { background: var(--hover); color: var(--ink); }
+.dash-grab:active { cursor: grabbing; }
+.dash-resize {
+  position: absolute; right: 0; bottom: 0; width: 20px; height: 20px; padding: 0;
+  border: 0; background: transparent; cursor: nwse-resize; touch-action: none;
+}
+.dash-resize::after {
+  content: ''; position: absolute; right: 4px; bottom: 4px; width: 8px; height: 8px;
+  border-right: 2px solid var(--ink-3); border-bottom: 2px solid var(--ink-3);
+  border-radius: 0 0 3px 0; opacity: .7;
+}
+.dash-resize:hover::after { border-color: var(--brand); opacity: 1; }
+body.dash-dragging { user-select: none; }
+body.dash-dragging * { cursor: grabbing !important; }
 @media (max-width: 720px) {
   .debug .run-chart canvas { height: 170px; }
+  .dash-stack .error-chart canvas { height: 170px; }
 }
 
 /* ============ 响应式 ============ */

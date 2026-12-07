@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'preact/hooks';
 import { effect } from '@preact/signals';
+import type { ComponentChildren } from 'preact';
 import {
   clearTelemetry, telemetryFields, telemetrySamples, telemetrySelected, telemetryTexts, telemetryTick,
   toggleTelemetryField,
@@ -31,7 +32,7 @@ function SeriesChart({ field }: { field: NumericField }) {
   </div>;
 }
 
-export function TelemetryPanel({ pinnable = false }: { pinnable?: boolean }) {
+export function TelemetryPanel({ pinnable = false, grab }: { pinnable?: boolean; grab?: ComponentChildren }) {
   const fields = telemetryFields.value;
   const selected = telemetrySelected.value;
   const texts = telemetryTexts.value;
@@ -40,28 +41,30 @@ export function TelemetryPanel({ pinnable = false }: { pinnable?: boolean }) {
 
   return <section class="telemetry-panel" aria-label={S.telemetry.plot.title}>
     <div class="run-chart-head">
-      <strong>{S.telemetry.plot.title}</strong>
+      <span class="panel-title">{grab}<strong>{S.telemetry.plot.title}</strong></span>
       <span class="run-chart-meta">
         <button type="button" class="link" onClick={clearTelemetry}>{S.telemetry.plot.clear}</button>
         {pinnable && <PinToRun panel="telemetry" />}
       </span>
     </div>
-    <p class="muted telemetry-hint">{S.telemetry.plot.hint}</p>
-    {fields.length > 0 && <details class="telemetry-picker" open>
-      <summary>{S.telemetry.plot.pick(selected.length)}</summary>
-      <div class="telemetry-options">{fields.map(field => <label key={field.key}><input type="checkbox" checked={selected.includes(field.key)} onChange={e => toggleTelemetryField(field.key, e.currentTarget.checked)} /><span>{field.label}{field.unit ? ` (${field.unit})` : ''}</span></label>)}</div>
-    </details>}
-    {fields.length === 0 && texts.length === 0 && <p class="muted">{S.telemetry.plot.empty}</p>}
-    {selected.map(key => {
-      const field = fields.find(f => f.key === key);
-      return field ? <SeriesChart key={key} field={field} /> : null;
-    })}
-    {texts.length > 0 && <details class="telemetry-text" open>
-      <summary>{S.telemetry.plot.textTitle}</summary>
-      <ul>{texts.map((row, i) => <li key={i}>
-        <span class="muted">{row.label}</span>
-        <span class="mono">{row.text}</span>
-      </li>)}</ul>
-    </details>}
+    <div class="telemetry-body">
+      <p class="muted telemetry-hint">{S.telemetry.plot.hint}</p>
+      {fields.length > 0 && <details class="telemetry-picker" open>
+        <summary>{S.telemetry.plot.pick(selected.length)}</summary>
+        <div class="telemetry-options">{fields.map(field => <label key={field.key}><input type="checkbox" checked={selected.includes(field.key)} onChange={e => toggleTelemetryField(field.key, e.currentTarget.checked)} /><span>{field.label}{field.unit ? ` (${field.unit})` : ''}</span></label>)}</div>
+      </details>}
+      {fields.length === 0 && texts.length === 0 && <p class="muted">{S.telemetry.plot.empty}</p>}
+      {selected.map(key => {
+        const field = fields.find(f => f.key === key);
+        return field ? <SeriesChart key={key} field={field} /> : null;
+      })}
+      {texts.length > 0 && <details class="telemetry-text" open>
+        <summary>{S.telemetry.plot.textTitle}</summary>
+        <ul>{texts.map((row, i) => <li key={i}>
+          <span class="muted">{row.label}</span>
+          <span class="mono">{row.text}</span>
+        </li>)}</ul>
+      </details>}
+    </div>
   </section>;
 }

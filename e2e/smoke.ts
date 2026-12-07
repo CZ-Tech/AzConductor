@@ -645,8 +645,46 @@ async function main() {
     check(await until(async () => (await telemetry.locator('.run-chart-head .mono').allTextContents()).join(',') === '-0.75,0.125', 'live telemetry values'), '运行时接收真实遥测帧并显示正负值');
     check(await telemetry.locator('canvas').first().evaluate((c: HTMLCanvasElement) => c.width > 0 && c.height > 0), '实时遥测 Canvas 已绘制');
 
+    // 仪表盘：拖动标题把手 / 右下角缩放，布局写入设置
+    const dashCard = page.locator('.dash-item[data-panel="telemetry"]');
+    const errorCard = page.locator('.dash-item[data-panel="error"]');
+    const box0 = await dashCard.boundingBox();
+    const grabBox = await dashCard.locator('.dash-grab').boundingBox();
+    check(!!box0 && !!grabBox, '遥测板块有拖动把手');
+    if (box0 && grabBox) {
+      await page.mouse.move(grabBox.x + grabBox.width / 2, grabBox.y + grabBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(grabBox.x + grabBox.width / 2, grabBox.y + grabBox.height / 2 + 60, { steps: 6 });
+      await page.mouse.up();
+      const box1 = await dashCard.boundingBox();
+      check(!!box1 && box1.y > box0.y + 40, `拖动标题把手移动板块（${box0.y} → ${box1?.y}）`);
+    }
+    const errBox0 = await errorCard.boundingBox();
+    const resizeBox = await errorCard.locator('.dash-resize').boundingBox();
+    if (errBox0 && resizeBox) {
+      await page.mouse.move(resizeBox.x + resizeBox.width / 2, resizeBox.y + resizeBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(resizeBox.x + resizeBox.width / 2 - 120, resizeBox.y + resizeBox.height / 2, { steps: 6 });
+      await page.mouse.up();
+      const errBox1 = await errorCard.boundingBox();
+      check(!!errBox1 && errBox1.width < errBox0.width - 40, `拖动右下角改变板块宽度（${errBox0.width} → ${errBox1?.width}）`);
+    }
+    check(await until(async () => {
+      const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('az.settings') ?? '{}').telemetryLayout);
+      return !!saved?.telemetry && saved.telemetry.y >= 1 && !!saved?.error && saved.error.w <= 6;
+    }, 'layout persisted'), '拖动后的布局写入本地设置');
+    const baseY = box0?.y;
+    const baseErrWidth = errBox0?.width;
+    await page.getByRole('button', { name: '重置布局' }).click();
+    check(await until(async () => {
+      const box = await dashCard.boundingBox();
+      const errBox = await errorCard.boundingBox();
+      return !!box && baseY !== undefined && Math.abs(box.y - baseY) < 2
+        && !!errBox && baseErrWidth !== undefined && Math.abs(errBox.width - baseErrWidth) < 2;
+    }, 'layout reset'), '重置布局恢复默认位置与大小');
+
     // “展示到运行页”：勾选后同一板块出现在运行页右侧，且读的是同一份采样
-    for (const sel of ['.tuning-panel .pin-run input', '.debug-chart .pin-run input', '.telemetry-panel .pin-run input']) {
+    for (const sel of ['.tuning-panel .pin-run input', '.dash-item[data-panel="error"] .pin-run input', '.telemetry-panel .pin-run input']) {
       await debug.locator(sel).check();
     }
     await go('运行');
@@ -655,7 +693,7 @@ async function main() {
     check((await pinnedSide.locator('.telemetry-panel .run-chart-head .mono').allTextContents()).join(',') === '-0.75,0.125', '运行页与遥测页共用同一份采样');
     check(await pinnedSide.locator('.tuning-field').count() >= 5 && await pinnedSide.locator('.error-chart canvas').count() === 1, '参数表与路径误差也能固定到运行页');
     await go('遥测与调试');
-    for (const sel of ['.tuning-panel .pin-run input', '.debug-chart .pin-run input', '.telemetry-panel .pin-run input']) {
+    for (const sel of ['.tuning-panel .pin-run input', '.dash-item[data-panel="error"] .pin-run input', '.telemetry-panel .pin-run input']) {
       await debug.locator(sel).uncheck();
     }
     await go('运行');

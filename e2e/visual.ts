@@ -121,14 +121,14 @@ for (const [tag, vp, dark] of [['d', { width: 1280, height: 800 }, false], ['m',
   await sleep(600);
   await shot(page, `${tag}-telemetry`);
   // 勾选“展示到运行页”：三个板块同时固定到运行页右侧
-  for (const sel of ['.tuning-panel .pin-run input', '.debug-chart .pin-run input', '.telemetry-panel .pin-run input']) {
+  for (const sel of ['.tuning-panel .pin-run input', '.dash-item[data-panel="error"] .pin-run input', '.telemetry-panel .pin-run input']) {
     await page.locator(sel).check();
   }
   await page.getByRole('link', { name: '运行', exact: true }).click();
   await sleep(600);
   await shot(page, `${tag}-run-pinned`);
   await page.getByRole('link', { name: '遥测与调试', exact: true }).click();
-  for (const sel of ['.tuning-panel .pin-run input', '.debug-chart .pin-run input', '.telemetry-panel .pin-run input']) {
+  for (const sel of ['.tuning-panel .pin-run input', '.dash-item[data-panel="error"] .pin-run input', '.telemetry-panel .pin-run input']) {
     await page.locator(sel).uncheck();
   }
   await page.getByRole('link', { name: '运行', exact: true }).click();
