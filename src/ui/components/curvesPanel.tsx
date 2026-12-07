@@ -1,13 +1,13 @@
 /**
- * “曲线”板块：路径误差 + 勾选的遥测数值曲线，合成一块卡片。
+ * “曲线”板块：路径误差与勾选的遥测数值曲线并列，合成一块卡片。
  * 数据由 diagnostics 统一采样，运行页固定显示时读的是同一份。
  */
 import { useEffect, useRef } from 'preact/hooks';
 import { effect } from '@preact/signals';
 import type { ComponentChildren } from 'preact';
 import {
-  clearTelemetry, telemetryFields, telemetrySamples, telemetrySelected, telemetryTexts, telemetryTick,
-  toggleTelemetryField,
+  clearCurves, errorSeriesVisible, telemetryFields, telemetrySamples, telemetrySelected, telemetryTexts,
+  telemetryTick, toggleTelemetryField,
 } from '../diagnostics';
 import { drawTelemetryChart, type NumericField } from '../telemetryChart';
 import { ErrorChart } from './errorChart';
@@ -38,6 +38,7 @@ export function CurvesPanel({ pinnable = false, grab }: { pinnable?: boolean; gr
   const fields = telemetryFields.value;
   const selected = telemetrySelected.value;
   const texts = telemetryTexts.value;
+  const errorVisible = errorSeriesVisible.value;
   // 订阅采样计数以刷新最新值；各 Canvas 由自己的 effect 重绘。
   telemetryTick.value;
 
@@ -45,22 +46,28 @@ export function CurvesPanel({ pinnable = false, grab }: { pinnable?: boolean; gr
     <div class="run-chart-head">
       <span class="panel-title">{grab}<strong>{S.telemetry.plot.title}</strong></span>
       <span class="run-chart-meta">
-        <button type="button" class="link" onClick={clearTelemetry}>{S.telemetry.plot.clear}</button>
+        <button type="button" class="link" onClick={clearCurves}>{S.telemetry.plot.clear}</button>
         {pinnable && <PinToRun panel="curves" />}
       </span>
     </div>
     <div class="curves-body">
-      <ErrorChart />
       <p class="muted telemetry-hint">{S.telemetry.plot.hint}</p>
-      {fields.length > 0 && <details class="telemetry-picker" open>
-        <summary>{S.telemetry.plot.pick(selected.length)}</summary>
-        <div class="telemetry-options">{fields.map(field => <label key={field.key}><input type="checkbox" checked={selected.includes(field.key)} onChange={e => toggleTelemetryField(field.key, e.currentTarget.checked)} /><span>{field.label}{field.unit ? ` (${field.unit})` : ''}</span></label>)}</div>
-      </details>}
-      {fields.length === 0 && texts.length === 0 && <p class="muted">{S.telemetry.plot.empty}</p>}
+      <details class="telemetry-picker" open>
+        <summary>{S.telemetry.plot.pick((errorVisible ? 1 : 0) + selected.length)}</summary>
+        <div class="telemetry-options">
+          <label>
+            <input type="checkbox" checked={errorVisible} onChange={(e) => { errorSeriesVisible.value = e.currentTarget.checked; }} />
+            <span>{S.telemetry.plot.errorSeries}</span>
+          </label>
+          {fields.map(field => <label key={field.key}><input type="checkbox" checked={selected.includes(field.key)} onChange={e => toggleTelemetryField(field.key, e.currentTarget.checked)} /><span>{field.label}{field.unit ? ` (${field.unit})` : ''}</span></label>)}
+        </div>
+      </details>
+      {errorVisible && <ErrorChart />}
       {selected.map(key => {
         const field = fields.find(f => f.key === key);
         return field ? <SeriesChart key={key} field={field} /> : null;
       })}
+      {fields.length === 0 && texts.length === 0 && <p class="muted">{S.telemetry.plot.empty}</p>}
       {texts.length > 0 && <details class="telemetry-text" open>
         <summary>{S.telemetry.plot.textTitle}</summary>
         <ul>{texts.map((row, i) => <li key={i}>

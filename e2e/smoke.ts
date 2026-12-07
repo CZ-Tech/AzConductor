@@ -596,9 +596,13 @@ async function main() {
     // 遥测与调试页：自动驾驶参数与曲线集中在这里；切换选项卡不卸载运行页。
     await go('遥测与调试');
     check(await until(async () => (await page.locator('.topbar nav a[aria-current=page]').innerText()) === '遥测与调试', 'debug nav current'), '遥测页导航高亮「遥测与调试」');
-    check(await until(async () => await telemetry.locator('.telemetry-options input[type=checkbox]').count() === 2, 'numeric telemetry fields'), '遥测面板动态列出数值字段，不将文本当数值');
-    check(await telemetry.locator('.telemetry-options input:checked').count() === 0 && await telemetry.locator('.run-chart:not(.error-chart) canvas').count() === 0, '遥测默认不选择任何字段（路径误差恒显示）');
-    check(await telemetry.locator('.error-chart canvas').count() === 1, '路径误差已并入“曲线”，作为固定的一项');
+    // 曲线列表：路径误差（本机计算）+ 机器人遥测数值，都是同一份可勾选的序列
+    check(await until(async () => await telemetry.locator('.telemetry-options input[type=checkbox]').count() === 3, 'curve options'), '曲线列表列出路径误差与两条数值遥测，不将文本当数值');
+    check(await telemetry.locator('.telemetry-options input:checked').count() === 1, '路径误差默认勾选，遥测字段默认不勾选');
+    check(await telemetry.locator('.error-chart canvas').count() === 1 && await telemetry.locator('.run-chart:not(.error-chart) canvas').count() === 0, '路径误差已并入“曲线”并作为其中一项绘制');
+    await telemetry.getByLabel('路径误差 (in)', { exact: true }).uncheck();
+    check(await telemetry.locator('.error-chart canvas').count() === 0, '路径误差可以像其它曲线一样取消勾选');
+    await telemetry.getByLabel('路径误差 (in)', { exact: true }).check();
     await telemetry.getByLabel('pCross', { exact: true }).check();
     await telemetry.getByLabel('pTangent', { exact: true }).check();
     check(await telemetry.locator('.run-chart:not(.error-chart) canvas').count() === 2, '可同时选择任意多个遥测字段绘图');

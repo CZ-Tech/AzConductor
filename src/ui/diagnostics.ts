@@ -20,6 +20,8 @@ const SAMPLE_MS = 100;
 const MAX_SAMPLES = 3000;
 
 // ---------- 路径误差 ----------
+// 它不是机器人遥测：由本机按“当前位姿 → 参考路径”投影算出，但和遥测曲线同属一类
+// 时间序列，所以在“曲线”板块里与遥测字段并列、同样可勾选。
 let referenceLine: readonly Vec2[] = [];
 /** 误差采样与实时误差都以这条折线为基准（由运行页在路径变化时写入）。 */
 export function setReferenceLine(line: readonly Vec2[]): void { referenceLine = line; }
@@ -31,6 +33,8 @@ export const errorSamples: ErrorSample[] = [];
 export const errorPeak = signal<number | null>(null);
 /** 每次采样自增；Canvas 用 effect 订阅它重绘，避免整块面板按采样率重渲染。 */
 export const errorTick = signal(0);
+/** “曲线”板块里是否显示路径误差这一条（默认显示）。 */
+export const errorSeriesVisible = signal(true);
 let errorTimer: ReturnType<typeof setInterval> | null = null;
 let errorStart = 0;
 
@@ -106,6 +110,14 @@ export function clearTelemetry(): void {
   telemetrySamples.length = 0;
   originNanos = null;
   telemetryTick.value++;
+}
+
+/** “清空曲线”按钮：曲线板块里的所有序列一起清，包括本机算出来的路径误差。 */
+export function clearCurves(): void {
+  clearTelemetry();
+  errorSamples.length = 0;
+  errorPeak.value = null;
+  errorTick.value++;
 }
 
 export function toggleTelemetryField(key: string, checked: boolean): void {
