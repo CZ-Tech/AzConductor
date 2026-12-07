@@ -125,6 +125,11 @@ for (const [tag, vp, dark] of [['d', { width: 1280, height: 800 }, false], ['m',
   await page.locator('.debug').click({ button: 'right', position: { x: 60, y: 400 } });
   await sleep(300);
   await shot(page, `${tag}-telemetry-menu`);
+  // 参数类板块收在二级菜单
+  await page.getByRole('menuitem', { name: '添加参数块' }).click();
+  await sleep(300);
+  await shot(page, `${tag}-telemetry-submenu`);
+  await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   // 勾选“展示到运行页”：两个板块同时固定到运行页右侧
   for (const sel of ['.tuning-panel .pin-run input', '.dash-item[data-panel="curves"] .pin-run input']) {

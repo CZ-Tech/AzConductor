@@ -726,6 +726,14 @@ async function main() {
     // 删空的那一半是空白区：右键它添加一个新的曲线块
     await page.locator('.dash-board').click({ button: 'right', position: { x: 24, y: 24 } });
     check(await until(async () => await page.locator('.ctx-menu').isVisible(), 'ctx menu empty'), '右键空白处弹出菜单');
+    // 参数类板块收在二级菜单里
+    check(await page.locator('.ctx-submenu').count() === 0, '参数块不在一级菜单');
+    await page.getByRole('menuitem', { name: '添加参数块' }).click();
+    check(await until(async () => await page.locator('.ctx-submenu').isVisible(), 'submenu'), '「添加参数块」展开二级菜单');
+    await page.locator('.ctx-submenu').getByRole('menuitem', { name: '添加自动驾驶参数块' }).click();
+    check(await until(async () => await page.locator('.dash-item[data-panel="tuning"]').count() === 1, 'tuning added'), '二级菜单可添加自动驾驶参数块');
+    // 再右键空白处添加一个曲线块
+    await page.locator('.dash-board').click({ button: 'right', position: { x: 24, y: 24 } });
     await page.getByRole('menuitem', { name: '添加曲线块' }).click();
     check(await until(async () => await page.locator('.dash-item[data-panel="curves"]').count() === 2, 'curves added'), '右键空白处可添加曲线块');
     check(await until(async () => {

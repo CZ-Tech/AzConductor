@@ -591,6 +591,15 @@ button.stop:hover:not(:disabled) { background: color-mix(in srgb, var(--danger-s
   box-shadow: var(--shadow-2);
 }
 .ctx-menu .menu-item { width: 100%; }
+/* 二级菜单：默认贴右侧展开，靠右边界时翻到左侧 */
+.ctx-group { position: relative; }
+.menu-chevron { flex: none; display: inline-flex; align-items: center; color: var(--ink-3); }
+.ctx-submenu {
+  position: absolute; top: -4px; left: calc(100% + 2px); z-index: 61; display: flex; flex-direction: column;
+  padding: 4px; min-width: 190px;
+  background: var(--paper); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow-2);
+}
+.ctx-submenu.flip { left: auto; right: calc(100% + 2px); }
 /* 空仪表盘：整块区域仍是右键添加的目标 */
 .dash-empty {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;

@@ -9,7 +9,7 @@ import { referenceName } from '../diagnostics';
 import { TuningPanel } from '../components/tuningPanel';
 import { CurvesPanel } from '../components/curvesPanel';
 import { openConnectionDialog } from '../components/connection';
-import { IconGrip, IconPlus, IconTrash } from '../components/icons';
+import { IconGrip, IconPlus, IconTrash, IconChevron } from '../components/icons';
 import { useMediaQuery } from '../useMediaQuery';
 import {
   boardHeight, clamp, colWidth, DASH_GAP, DASH_ROW, hasKind, nextFreeRect, overlaps, panelStyle,
@@ -44,6 +44,7 @@ export function TelemetryView() {
   const boardRef = useRef<HTMLDivElement>(null);
   const [boardW, setBoardW] = useState(0);
   const [menu, setMenu] = useState<{ x: number; y: number; id: string | null } | null>(null);
+  const [subOpen, setSubOpen] = useState(false);
 
   // 外部改动（重置布局、其它标签页）时同步本地草稿。
   useEffect(() => { setPanels(clonePanels(settings.value.dashboardPanels)); }, [settings.value.dashboardPanels]);
@@ -63,9 +64,12 @@ export function TelemetryView() {
 
   // 右键菜单：点击别处、Esc、滚动都收起。
   useEffect(() => {
-    if (!menu) return;
+    if (!menu) { setSubOpen(false); return; }
     const close = () => setMenu(null);
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (subOpen) setSubOpen(false); else close();
+    };
     const onDown = (e: PointerEvent) => {
       if (!(e.target instanceof Node) || !(e.target as HTMLElement).closest?.('.ctx-menu')) close();
     };
@@ -79,7 +83,7 @@ export function TelemetryView() {
       removeEventListener('scroll', close, true);
       removeEventListener('resize', close);
     };
-  }, [menu]);
+  }, [menu, subOpen]);
 
   const commit = (next: DashPanel[]) => {
     setPanels(next);
@@ -220,6 +224,7 @@ export function TelemetryView() {
     const id = el?.getAttribute('data-id') ?? null;
     const x = Math.min(e.clientX, globalThis.innerWidth - CONTEXT_MENU_W - 8);
     const y = Math.min(e.clientY, globalThis.innerHeight - 96);
+    setSubOpen(false);
     setMenu({ x: Math.max(8, x), y: Math.max(8, y), id });
   };
 
@@ -268,10 +273,24 @@ export function TelemetryView() {
               <span class="menu-icon"><IconPlus /></span>
               <span class="menu-text">{S.telemetry.menuAddCurves}</span>
             </button>
-            <button type="button" role="menuitem" class="menu-item" disabled={!canAddTuning} onClick={() => addPanel('tuning')}>
-              <span class="menu-icon"><IconPlus /></span>
-              <span class="menu-text">{S.telemetry.menuAddTuning}</span>
-            </button>
+            {/* 参数类板块走二级菜单：以后再加别的参数块就挂在这里 */}
+            <div class="ctx-group" onPointerEnter={() => setSubOpen(true)} onPointerLeave={() => setSubOpen(false)}>
+              <button type="button" role="menuitem" class="menu-item has-sub" aria-haspopup="menu" aria-expanded={subOpen}
+                onClick={() => setSubOpen(true)}
+                onKeyDown={(e) => { if (e.key === 'ArrowRight') { e.preventDefault(); setSubOpen(true); } }}>
+                <span class="menu-icon"><IconPlus /></span>
+                <span class="menu-text">{S.telemetry.menuAddParams}</span>
+                <span class="menu-chevron"><IconChevron /></span>
+              </button>
+              {subOpen && (
+                <div class={`ctx-submenu${menu.x + CONTEXT_MENU_W * 2 > globalThis.innerWidth ? ' flip' : ''}`} role="menu" aria-label={S.telemetry.menuParamsGroup}>
+                  <button type="button" role="menuitem" class="menu-item" disabled={!canAddTuning} onClick={() => addPanel('tuning')}>
+                    <span class="menu-icon"><IconPlus /></span>
+                    <span class="menu-text">{S.telemetry.menuAddTuning}</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         )}
         {routeName && <div class="debug-route muted">{S.telemetry.reference(routeName)}</div>}

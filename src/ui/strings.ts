@@ -266,6 +266,8 @@ export const S = {
     resetLayout: '重置布局',
     contextHint: '右键空白处可添加板块，右键板块可删除。',
     menuAddCurves: '添加曲线块',
+    menuAddParams: '添加参数块',
+    menuParamsGroup: '参数类板块',
     menuAddTuning: '添加自动驾驶参数块',
     menuDelete: '删除这块',
     menuBlock: '块操作',
