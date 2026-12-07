@@ -33,8 +33,6 @@ export const errorSamples: ErrorSample[] = [];
 export const errorPeak = signal<number | null>(null);
 /** 每次采样自增；Canvas 用 effect 订阅它重绘，避免整块面板按采样率重渲染。 */
 export const errorTick = signal(0);
-/** “曲线”板块里是否显示路径误差这一条（默认显示）。 */
-export const errorSeriesVisible = signal(true);
 let errorTimer: ReturnType<typeof setInterval> | null = null;
 let errorStart = 0;
 
@@ -67,7 +65,6 @@ export function setErrorSampling(active: boolean): void {
 
 // ---------- 遥测 ----------
 export const telemetryFields = signal<NumericField[]>([]);
-export const telemetrySelected = signal<string[]>([]);
 export const telemetryTexts = signal<TextLine[]>([]);
 export const telemetryTick = signal(0);
 export const telemetrySamples: TelemetrySample[] = [];
@@ -118,12 +115,6 @@ export function clearCurves(): void {
   errorSamples.length = 0;
   errorPeak.value = null;
   errorTick.value++;
-}
-
-export function toggleTelemetryField(key: string, checked: boolean): void {
-  const keys = telemetrySelected.peek();
-  if (checked) { if (!keys.includes(key)) telemetrySelected.value = [...keys, key]; }
-  else telemetrySelected.value = keys.filter((k) => k !== key);
 }
 
 /** 运行中记录，停止后保留；新的一轮运行自动清空。 */

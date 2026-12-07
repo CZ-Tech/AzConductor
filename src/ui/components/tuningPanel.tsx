@@ -6,9 +6,8 @@
 import { connState } from '../../state/session';
 import type { TuningField } from '../../net/models';
 import { applyTuning, setTuningDraft, tuningBusy, tuningDraft, tuningMessage, tuningSnapshot } from '../diagnostics';
-import { PinToRun } from './pinToRun';
+import { PinToRun, type PanelChrome } from './pinToRun';
 import { S } from '../strings';
-import type { ComponentChildren } from 'preact';
 
 function FieldRow({ field }: { field: TuningField }) {
   const draft = tuningDraft.value;
@@ -54,7 +53,7 @@ function FieldRow({ field }: { field: TuningField }) {
   }
 }
 
-export function TuningPanel({ pinnable = false, compact = false, grab }: { pinnable?: boolean; compact?: boolean; grab?: ComponentChildren }) {
+export function TuningPanel({ compact = false, grab, pin }: { compact?: boolean } & PanelChrome) {
   const connected = connState.value.kind === 'connected';
   const snapshot = tuningSnapshot.value;
   const busy = tuningBusy.value;
@@ -74,7 +73,7 @@ export function TuningPanel({ pinnable = false, compact = false, grab }: { pinna
         <span class="panel-title">{grab}<strong>{S.telemetry.tuning.title}</strong></span>
         <span class="run-chart-meta">
           {snapshot && <span class="muted">{snapshot.fields.length} 项</span>}
-          {pinnable && <PinToRun panel="tuning" />}
+          {pin && <PinToRun pinned={pin.pinned} onChange={pin.onChange} />}
         </span>
       </div>
       <div class="tuning-content">

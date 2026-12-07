@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { boardHeight, clamp, colWidth, overlaps, panelStyle } from '../src/ui/dashboardLayout';
-import type { DashboardLayout } from '../src/state/settings';
+import { boardHeight, clamp, colWidth, nextFreeRect, overlaps, panelStyle } from '../src/ui/dashboardLayout';
 
 describe('dashboard geometry', () => {
   it('spreads columns and gaps across the board width', () => {
@@ -17,11 +16,21 @@ describe('dashboard geometry', () => {
   });
 
   it('sizes the board from the lowest panel', () => {
-    const layout = {
-      tuning: { x: 0, y: 0, w: 5, h: 18 },
-      curves: { x: 5, y: 0, w: 7, h: 18 },
-    } as DashboardLayout;
-    expect(boardHeight(layout)).toBe(18 * 46 - 10);
+    const panels = [
+      { rect: { x: 0, y: 0, w: 5, h: 18 } },
+      { rect: { x: 5, y: 0, w: 7, h: 18 } },
+    ];
+    expect(boardHeight(panels)).toBe(18 * 46 - 10);
+    expect(boardHeight([])).toBe(0);
+  });
+
+  it('places a new panel below everything else', () => {
+    const panels = [
+      { rect: { x: 0, y: 0, w: 5, h: 18 } },
+      { rect: { x: 5, y: 0, w: 7, h: 6 } },
+    ];
+    expect(nextFreeRect(panels, 6, 12)).toEqual({ x: 0, y: 18, w: 6, h: 12 });
+    expect(nextFreeRect([], 6, 12)).toEqual({ x: 0, y: 0, w: 6, h: 12 });
   });
 
   it('treats touching panels as separate and intersecting panels as overlapping', () => {

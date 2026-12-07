@@ -128,13 +128,17 @@ export function RunView() {
 
   // 在“遥测与调试”里勾选“展示到运行页”的板块；用 useMemo 固定 vnode，
   // 位姿每帧更新时不会连带重渲染这些面板（它们自己订阅诊断信号）。
-  const panels = settings.value.runPanels;
-  const pinned = useMemo(() => (
-    <>
-      {panels.tuning && <TuningPanel compact />}
-      {panels.curves && <CurvesPanel />}
-    </>
-  ), [panels.tuning, panels.curves]);
+  const pinnedPanels = settings.value.dashboardPanels.filter((p) => p.pinned);
+  // 依赖用内容签名，避免每次 settings 变更都重建节点。
+  const pinnedKey = pinnedPanels.map((p) => `${p.id}:${p.series.error}:${p.series.fields.join('|')}`).join(',');
+  const pinned = useMemo(() => pinnedPanels.map((panel) => (
+    panel.kind === 'tuning'
+      ? <TuningPanel key={panel.id} compact />
+      : <CurvesPanel key={panel.id} series={panel.series}
+          onSeriesChange={(series) => updateSettings({
+            dashboardPanels: settings.value.dashboardPanels.map((p) => (p.id === panel.id ? { ...p, series } : p)),
+          })} />
+  )), [pinnedKey]);
 
   return (
     <div class="run">

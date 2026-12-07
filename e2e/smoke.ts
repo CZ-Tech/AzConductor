@@ -679,8 +679,10 @@ async function main() {
       check(!!tuningBox1 && tuningBox1.width < tuningBox0.width - 40, `拖动右下角改变板块宽度（${tuningBox0.width} → ${tuningBox1?.width}）`);
     }
     check(await until(async () => {
-      const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('az.settings') ?? '{}').telemetryLayout);
-      return !!saved?.curves && saved.curves.y >= 1 && !!saved?.tuning && saved.tuning.w <= 4;
+      const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('az.settings') ?? '{}').dashboardPanels);
+      const curves = saved?.find((p: { kind: string }) => p.kind === 'curves');
+      const tuning = saved?.find((p: { kind: string }) => p.kind === 'tuning');
+      return !!curves && curves.rect.y >= 1 && !!tuning && tuning.rect.w <= 4;
     }, 'layout persisted'), '拖动后的布局写入本地设置');
     const baseY = box0?.y;
     const baseTuningWidth = tuningBox0?.width;
@@ -708,6 +710,32 @@ async function main() {
     }
     await go('运行');
     check(await until(async () => await pinnedSide.locator('.curves-panel, .tuning-panel').count() === 0, 'unpinned'), '取消勾选后运行页恢复精简');
+
+    // 右键：删除板块 / 空白处添加曲线块
+    await go('遥测与调试');
+    const resetView = () => debug.locator('.dash-board').evaluate((el) => { (el.closest('.debug') as HTMLElement | null)?.scrollTo(0, 0); });
+    await resetView();
+    await page.locator('.dash-item[data-panel="tuning"]').click({ button: 'right', position: { x: 40, y: 12 } });
+    check(await until(async () => await page.locator('.ctx-menu').isVisible(), 'ctx menu'), '右键板块弹出菜单');
+    await page.getByRole('menuitem', { name: '删除这块' }).click();
+    check(await until(async () => await page.locator('.dash-item[data-panel="tuning"]').count() === 0, 'block deleted'), '右键菜单可删除板块');
+    check(await until(async () => {
+      const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('az.settings') ?? '{}').dashboardPanels);
+      return Array.isArray(saved) && saved.length === 1 && saved[0].kind === 'curves';
+    }, 'delete persisted'), '删除后的板块列表写入本地设置');
+    // 删空的那一半是空白区：右键它添加一个新的曲线块
+    await page.locator('.dash-board').click({ button: 'right', position: { x: 24, y: 24 } });
+    check(await until(async () => await page.locator('.ctx-menu').isVisible(), 'ctx menu empty'), '右键空白处弹出菜单');
+    await page.getByRole('menuitem', { name: '添加曲线块' }).click();
+    check(await until(async () => await page.locator('.dash-item[data-panel="curves"]').count() === 2, 'curves added'), '右键空白处可添加曲线块');
+    check(await until(async () => {
+      const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('az.settings') ?? '{}').dashboardPanels);
+      return Array.isArray(saved) && saved.filter((p: { kind: string }) => p.kind === 'curves').length === 2;
+    }, 'add persisted'), '新增的曲线块写入本地设置');
+    await page.getByRole('button', { name: '重置布局' }).click();
+    check(await until(async () => await page.locator('.dash-item[data-panel="curves"]').count() === 1
+      && await page.locator('.dash-item[data-panel="tuning"]').count() === 1, 'reset blocks'), '重置布局恢复默认板块');
+    await go('运行');
 
     // 带参数的指令：本地校验后才能运行
     check(await runBtn('shoot').isDisabled(), '必填参数未填时不可运行');
