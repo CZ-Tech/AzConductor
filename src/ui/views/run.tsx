@@ -11,8 +11,7 @@ import { CommandPanel } from '../components/commandPanel';
 import { useReferenceRoute, useRetainedSubject } from '../runReference';
 import { referenceName, setReferenceLine } from '../diagnostics';
 import { TuningPanel } from '../components/tuningPanel';
-import { ErrorChart } from '../components/errorChart';
-import { TelemetryPanel } from '../components/telemetryPanel';
+import { CurvesPanel } from '../components/curvesPanel';
 import { IconPlay, IconStop, IconTerminal } from '../components/icons';
 import { describeApiError, isHttpError } from '../../net/transport';
 import { S } from '../strings';
@@ -133,10 +132,9 @@ export function RunView() {
   const pinned = useMemo(() => (
     <>
       {panels.tuning && <TuningPanel compact />}
-      {panels.error && <ErrorChart />}
-      {panels.telemetry && <TelemetryPanel />}
+      {panels.curves && <CurvesPanel />}
     </>
-  ), [panels.tuning, panels.error, panels.telemetry]);
+  ), [panels.tuning, panels.curves]);
 
   return (
     <div class="run">

@@ -577,7 +577,7 @@ async function main() {
     ] }]);
     await page.goto(`http://localhost:${PORT}/#/run`);
     // 两个选项卡同时挂载，所以定位一律限定在可见的那个面板内
-    const telemetry = page.locator('.view-pane:not([hidden]) .telemetry-panel');
+    const telemetry = page.locator('.view-pane:not([hidden]) .curves-panel');
     const debug = page.locator('.view-pane:not([hidden]) .debug');
     // 选项卡切换用真实导航链接，避免整页重载丢失本次运行的采样
     const go = (name: string) => page.getByRole('link', { name, exact: true }).click();
@@ -597,10 +597,11 @@ async function main() {
     await go('遥测与调试');
     check(await until(async () => (await page.locator('.topbar nav a[aria-current=page]').innerText()) === '遥测与调试', 'debug nav current'), '遥测页导航高亮「遥测与调试」');
     check(await until(async () => await telemetry.locator('.telemetry-options input[type=checkbox]').count() === 2, 'numeric telemetry fields'), '遥测面板动态列出数值字段，不将文本当数值');
-    check(await telemetry.locator('.telemetry-options input:checked').count() === 0 && await telemetry.locator('canvas').count() === 0, '遥测默认不选择任何字段');
+    check(await telemetry.locator('.telemetry-options input:checked').count() === 0 && await telemetry.locator('.run-chart:not(.error-chart) canvas').count() === 0, '遥测默认不选择任何字段（路径误差恒显示）');
+    check(await telemetry.locator('.error-chart canvas').count() === 1, '路径误差已并入“曲线”，作为固定的一项');
     await telemetry.getByLabel('pCross', { exact: true }).check();
     await telemetry.getByLabel('pTangent', { exact: true }).check();
-    check(await telemetry.locator('canvas').count() === 2, '可同时选择任意多个遥测字段绘图');
+    check(await telemetry.locator('.run-chart:not(.error-chart) canvas').count() === 2, '可同时选择任意多个遥测字段绘图');
     // @AutoConfig fields are discovered from the robot at runtime, not hard-coded in the UI.
     check(await until(async () => (await debug.locator('.tuning-field').count()) >= 5, 'tuning fields'), '自动驾驶参数面板动态加载固件字段且无需展开');
     check(await debug.locator('.tuning-toggle').count() === 0, '参数表不再有折叠按钮');
@@ -642,15 +643,15 @@ async function main() {
       { caption: 'pTangent', text: '0.125', type: 'number', value: 0.125 },
     ] }]);
     await go('遥测与调试');
-    check(await until(async () => (await telemetry.locator('.run-chart-head .mono').allTextContents()).join(',') === '-0.75,0.125', 'live telemetry values'), '运行时接收真实遥测帧并显示正负值');
+    check(await until(async () => (await telemetry.locator('.run-chart:not(.error-chart) .run-chart-head .mono').allTextContents()).join(',') === '-0.75,0.125', 'live telemetry values'), '运行时接收真实遥测帧并显示正负值');
     check(await telemetry.locator('canvas').first().evaluate((c: HTMLCanvasElement) => c.width > 0 && c.height > 0), '实时遥测 Canvas 已绘制');
 
     // 仪表盘：拖动标题把手 / 右下角缩放，布局写入设置
-    const dashCard = page.locator('.dash-item[data-panel="telemetry"]');
-    const errorCard = page.locator('.dash-item[data-panel="error"]');
+    const dashCard = page.locator('.dash-item[data-panel="curves"]');
+    const tuningCard = page.locator('.dash-item[data-panel="tuning"]');
     const box0 = await dashCard.boundingBox();
     const grabBox = await dashCard.locator('.dash-grab').boundingBox();
-    check(!!box0 && !!grabBox, '遥测板块有拖动把手');
+    check(!!box0 && !!grabBox, '曲线板块有拖动把手');
     if (box0 && grabBox) {
       await page.mouse.move(grabBox.x + grabBox.width / 2, grabBox.y + grabBox.height / 2);
       await page.mouse.down();
@@ -659,45 +660,50 @@ async function main() {
       const box1 = await dashCard.boundingBox();
       check(!!box1 && box1.y > box0.y + 40, `拖动标题把手移动板块（${box0.y} → ${box1?.y}）`);
     }
-    const errBox0 = await errorCard.boundingBox();
-    const resizeBox = await errorCard.locator('.dash-resize').boundingBox();
-    if (errBox0 && resizeBox) {
+    const tuningBox0 = await tuningCard.boundingBox();
+    const resizeHandle = tuningCard.locator('.dash-resize');
+    // 板块有 18 行高，缩放手柄在首屏之下：先滚进视口再量坐标
+    await resizeHandle.scrollIntoViewIfNeeded();
+    const resizeBox = await resizeHandle.boundingBox();
+    if (tuningBox0 && resizeBox) {
       await page.mouse.move(resizeBox.x + resizeBox.width / 2, resizeBox.y + resizeBox.height / 2);
       await page.mouse.down();
-      await page.mouse.move(resizeBox.x + resizeBox.width / 2 - 120, resizeBox.y + resizeBox.height / 2, { steps: 6 });
+      // 曲线板块占着右边，只能往左收窄（加宽会与它相撞而停在原位）
+      await page.mouse.move(resizeBox.x + resizeBox.width / 2 - 200, resizeBox.y + resizeBox.height / 2, { steps: 6 });
       await page.mouse.up();
-      const errBox1 = await errorCard.boundingBox();
-      check(!!errBox1 && errBox1.width < errBox0.width - 40, `拖动右下角改变板块宽度（${errBox0.width} → ${errBox1?.width}）`);
+      const tuningBox1 = await tuningCard.boundingBox();
+      check(!!tuningBox1 && tuningBox1.width < tuningBox0.width - 40, `拖动右下角改变板块宽度（${tuningBox0.width} → ${tuningBox1?.width}）`);
     }
     check(await until(async () => {
       const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('az.settings') ?? '{}').telemetryLayout);
-      return !!saved?.telemetry && saved.telemetry.y >= 1 && !!saved?.error && saved.error.w <= 6;
+      return !!saved?.curves && saved.curves.y >= 1 && !!saved?.tuning && saved.tuning.w <= 4;
     }, 'layout persisted'), '拖动后的布局写入本地设置');
     const baseY = box0?.y;
-    const baseErrWidth = errBox0?.width;
+    const baseTuningWidth = tuningBox0?.width;
     await page.getByRole('button', { name: '重置布局' }).click();
+    await debug.locator('.dash-board').evaluate((el) => { (el.closest('.debug') as HTMLElement | null)?.scrollTo(0, 0); });
     check(await until(async () => {
       const box = await dashCard.boundingBox();
-      const errBox = await errorCard.boundingBox();
+      const tuningBox = await tuningCard.boundingBox();
       return !!box && baseY !== undefined && Math.abs(box.y - baseY) < 2
-        && !!errBox && baseErrWidth !== undefined && Math.abs(errBox.width - baseErrWidth) < 2;
+        && !!tuningBox && baseTuningWidth !== undefined && Math.abs(tuningBox.width - baseTuningWidth) < 2;
     }, 'layout reset'), '重置布局恢复默认位置与大小');
 
     // “展示到运行页”：勾选后同一板块出现在运行页右侧，且读的是同一份采样
-    for (const sel of ['.tuning-panel .pin-run input', '.dash-item[data-panel="error"] .pin-run input', '.telemetry-panel .pin-run input']) {
+    for (const sel of ['.tuning-panel .pin-run input', '.dash-item[data-panel="curves"] .pin-run input']) {
       await debug.locator(sel).check();
     }
     await go('运行');
     const pinnedSide = page.locator('.run-side');
-    check(await until(async () => await pinnedSide.locator('.telemetry-panel').count() === 1, 'pinned telemetry'), '勾选后运行页右侧显示实时遥测曲线');
-    check((await pinnedSide.locator('.telemetry-panel .run-chart-head .mono').allTextContents()).join(',') === '-0.75,0.125', '运行页与遥测页共用同一份采样');
-    check(await pinnedSide.locator('.tuning-field').count() >= 5 && await pinnedSide.locator('.error-chart canvas').count() === 1, '参数表与路径误差也能固定到运行页');
+    check(await until(async () => await pinnedSide.locator('.curves-panel').count() === 1, 'pinned curves'), '勾选后运行页右侧显示曲线板块');
+    check((await pinnedSide.locator('.curves-panel .run-chart-head .mono').allTextContents()).includes('-0.75'), '运行页与遥测页共用同一份采样');
+    check(await pinnedSide.locator('.tuning-field').count() >= 5 && await pinnedSide.locator('.curves-panel .error-chart canvas').count() === 1, '参数表与路径误差也能固定到运行页');
     await go('遥测与调试');
-    for (const sel of ['.tuning-panel .pin-run input', '.dash-item[data-panel="error"] .pin-run input', '.telemetry-panel .pin-run input']) {
+    for (const sel of ['.tuning-panel .pin-run input', '.dash-item[data-panel="curves"] .pin-run input']) {
       await debug.locator(sel).uncheck();
     }
     await go('运行');
-    check(await until(async () => await pinnedSide.locator('.run-chart, .tuning-panel, .telemetry-panel').count() === 0, 'unpinned'), '取消勾选后运行页恢复精简');
+    check(await until(async () => await pinnedSide.locator('.curves-panel, .tuning-panel').count() === 0, 'unpinned'), '取消勾选后运行页恢复精简');
 
     // 带参数的指令：本地校验后才能运行
     check(await runBtn('shoot').isDisabled(), '必填参数未填时不可运行');
@@ -781,9 +787,9 @@ async function main() {
     await page.getByRole('button', { name: 'STOP', exact: true }).click();
     check(await until(async () => (await page.locator('.run-status').innerText()).includes('已停止'), 'cmd op stopped'), '结束 RemoteCommand Test');
     await go('遥测与调试');
-    check(await until(async () => (await telemetry.locator('.run-chart-head .mono').allTextContents()).join(',') === '-0.75,0.125', 'retained telemetry values'), '停止后保留遥测曲线和值');
+    check(await until(async () => (await telemetry.locator('.run-chart:not(.error-chart) .run-chart-head .mono').allTextContents()).join(',') === '-0.75,0.125', 'retained telemetry values'), '停止后保留遥测曲线和值');
     await telemetry.getByRole('button', { name: '清空曲线' }).click();
-    check(await until(async () => (await telemetry.locator('.run-chart-head .mono').allTextContents()).every(v => v === '--'), 'cleared'), '支持手动清空遥测曲线');
+    check(await until(async () => (await telemetry.locator('.run-chart:not(.error-chart) .run-chart-head .mono').allTextContents()).every(v => v === '--'), 'cleared'), '支持手动清空遥测曲线');
     await go('运行');
     check(await until(() => runBtn('intakeOn').isDisabled(), 'cmd off after stop'), 'OpMode 结束后指令不可运行');
     const { name: opName, route: executedRoute } = robot.opModes[0]!;

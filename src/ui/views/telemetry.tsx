@@ -7,8 +7,7 @@ import {
 } from '../../state/settings';
 import { referenceName } from '../diagnostics';
 import { TuningPanel } from '../components/tuningPanel';
-import { TelemetryPanel } from '../components/telemetryPanel';
-import { ErrorChart } from '../components/errorChart';
+import { CurvesPanel } from '../components/curvesPanel';
 import { openConnectionDialog } from '../components/connection';
 import { IconGrip } from '../components/icons';
 import { useMediaQuery } from '../useMediaQuery';
@@ -18,18 +17,16 @@ import { S } from '../strings';
 /** 低于这个宽度不再自由布局，改为单列堆叠（手机上拖拽体验很差）。 */
 const GRID_QUERY = '(min-width: 900px)';
 
-const PANEL_IDS: readonly RunPanel[] = ['tuning', 'error', 'telemetry'];
+const PANEL_IDS: readonly RunPanel[] = ['tuning', 'curves'];
 const PANEL_TITLE: Record<RunPanel, string> = {
   tuning: S.telemetry.tuning.title,
-  error: S.telemetry.errorChart,
-  telemetry: S.telemetry.plot.title,
+  curves: S.telemetry.plot.title,
 };
 
 function copyLayout(layout: DashboardLayout): DashboardLayout {
   return {
     tuning: { ...layout.tuning },
-    error: { ...layout.error },
-    telemetry: { ...layout.telemetry },
+    curves: { ...layout.curves },
   };
 }
 
@@ -143,8 +140,7 @@ export function TelemetryView() {
 
   const panel = (id: RunPanel) => {
     if (id === 'tuning') return <TuningPanel pinnable grab={wide ? grip(id) : null} />;
-    if (id === 'error') return <ErrorChart pinnable grab={wide ? grip(id) : null} />;
-    return <TelemetryPanel pinnable grab={wide ? grip(id) : null} />;
+    return <CurvesPanel pinnable grab={wide ? grip(id) : null} />;
   };
 
   const resetLayout = () => {

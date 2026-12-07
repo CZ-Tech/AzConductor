@@ -19,8 +19,7 @@ describe('dashboard geometry', () => {
   it('sizes the board from the lowest panel', () => {
     const layout = {
       tuning: { x: 0, y: 0, w: 5, h: 18 },
-      error: { x: 5, y: 0, w: 7, h: 9 },
-      telemetry: { x: 5, y: 9, w: 7, h: 9 },
+      curves: { x: 5, y: 0, w: 7, h: 18 },
     } as DashboardLayout;
     expect(boardHeight(layout)).toBe(18 * 46 - 10);
   });

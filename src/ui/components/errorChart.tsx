@@ -1,10 +1,8 @@
-/** 路径误差曲线。数据由 diagnostics 统一采样，运行页与遥测页可同时渲染同一份。 */
+/** 路径误差曲线：作为“曲线”板块里的一项。数据由 diagnostics 统一采样。 */
 import { useEffect, useRef } from 'preact/hooks';
 import { effect } from '@preact/signals';
-import type { ComponentChildren } from 'preact';
 import { drawErrorChart } from '../chart';
 import { errorPeak, errorSamples, errorTick } from '../diagnostics';
-import { PinToRun } from './pinToRun';
 import { S } from '../strings';
 
 /** 只在绘制时读取采样数组，因此 Canvas 由信号驱动，不跟随组件重渲染。 */
@@ -24,16 +22,16 @@ function useErrorCanvas() {
   return canvas;
 }
 
-function ErrorChart({ pinnable = false, grab }: { pinnable?: boolean; grab?: ComponentChildren }) {
+/** 曲线项：与遥测曲线同一套标题/画布结构，便于并排阅读。 */
+function ErrorChart() {
   const canvas = useErrorCanvas();
   const peak = errorPeak.value;
   return (
     <div class="run-chart error-chart">
       <div class="run-chart-head">
-        <span class="panel-title">{grab}<strong>{S.telemetry.errorChart}</strong></span>
+        <strong>{S.telemetry.errorChart}</strong>
         <span class="run-chart-meta">
           {peak !== null && <span class="muted mono">{S.telemetry.errorPeak(peak)}</span>}
-          {pinnable && <PinToRun panel="error" />}
         </span>
       </div>
       <canvas ref={canvas} aria-label={S.telemetry.errorChart} />

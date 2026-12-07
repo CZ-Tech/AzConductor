@@ -7,9 +7,9 @@ export const DEFAULT_ROBOT_ADDRESS = 'https://ftc-control-hub.solitarymc.top:888
 export type FieldMap = '26' | '27';
 
 /** “遥测与调试”页可勾选固定到运行页右侧的板块。 */
-export type RunPanel = 'tuning' | 'error' | 'telemetry';
+export type RunPanel = 'tuning' | 'curves';
 export type RunPanels = Record<RunPanel, boolean>;
-export const RUN_PANELS: readonly RunPanel[] = ['tuning', 'error', 'telemetry'];
+export const RUN_PANELS: readonly RunPanel[] = ['tuning', 'curves'];
 
 /** 仪表盘网格：12 列，行高 36px，间距 10px（与 dashboardLayout 的像素换算一致）。 */
 export const DASHBOARD_COLS = 12;
@@ -22,8 +22,7 @@ export type DashboardLayout = Record<RunPanel, PanelRect>;
 
 export const DEFAULT_DASHBOARD_LAYOUT: DashboardLayout = {
   tuning: { x: 0, y: 0, w: 5, h: 18 },
-  error: { x: 5, y: 0, w: 7, h: 9 },
-  telemetry: { x: 5, y: 9, w: 7, h: 9 },
+  curves: { x: 5, y: 0, w: 7, h: 18 },
 };
 
 export interface Settings extends TangentSpeedSettings {
@@ -37,7 +36,7 @@ export interface Settings extends TangentSpeedSettings {
   telemetryLayout: DashboardLayout;
 }
 
-const DEFAULT_RUN_PANELS: RunPanels = { tuning: false, error: false, telemetry: false };
+const DEFAULT_RUN_PANELS: RunPanels = { tuning: false, curves: false };
 
 const DEFAULTS: Settings = {
   robotAddress: DEFAULT_ROBOT_ADDRESS, fieldMap: '27', lastRunRoute: '', runPanels: DEFAULT_RUN_PANELS,
@@ -52,14 +51,15 @@ function clampInt(value: number, min: number, max: number): number {
 function parseLayout(raw: unknown): DashboardLayout {
   const out: DashboardLayout = {
     tuning: { ...DEFAULT_DASHBOARD_LAYOUT.tuning },
-    error: { ...DEFAULT_DASHBOARD_LAYOUT.error },
-    telemetry: { ...DEFAULT_DASHBOARD_LAYOUT.telemetry },
+    curves: { ...DEFAULT_DASHBOARD_LAYOUT.curves },
   };
   if (!raw || typeof raw !== 'object') return out;
+  const source = raw as Record<string, unknown>;
   for (const key of RUN_PANELS) {
-    const item = (raw as Record<string, unknown>)[key];
-    if (!item || typeof item !== 'object') continue;
-    const { x, y, w, h } = item as Record<string, unknown>;
+    // 旧版本把“路径误差”和“实时遥测曲线”拆成两块：合并后取曲线那一块的位置。
+    const legacy = key === 'curves' ? source['curves'] ?? source['telemetry'] ?? source['error'] : source[key];
+    if (!legacy || typeof legacy !== 'object') continue;
+    const { x, y, w, h } = legacy as Record<string, unknown>;
     if (![x, y, w, h].every((v) => typeof v === 'number' && Number.isFinite(v))) continue;
     const width = clampInt(w as number, DASHBOARD_MIN_W, DASHBOARD_COLS);
     out[key] = {
@@ -84,9 +84,11 @@ function parseSettings(raw: string): Settings {
   if (typeof o?.lastRunRoute === 'string') out.lastRunRoute = o.lastRunRoute;
   if (isNonNegativeFiniteNumber(o?.tangentSpeedRatio)) out.tangentSpeedRatio = o.tangentSpeedRatio;
   if (isNonNegativeFiniteNumber(o?.maxEstimatedSpeed)) out.maxEstimatedSpeed = o.maxEstimatedSpeed;
-  const panels = o?.runPanels as Partial<RunPanels> | undefined;
+  const panels = o?.runPanels as Partial<RunPanels> & { error?: unknown; telemetry?: unknown } | undefined;
   if (panels && typeof panels === 'object') {
     for (const key of RUN_PANELS) if (typeof panels[key] === 'boolean') out.runPanels[key] = panels[key];
+    // 旧版本两块分开保存：任一勾选过，合并后的“曲线”就保持显示。
+    if (typeof panels.curves !== 'boolean' && (panels.error === true || panels.telemetry === true)) out.runPanels.curves = true;
   }
   return out;
 }

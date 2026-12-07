@@ -1,3 +1,7 @@
+/**
+ * “曲线”板块：路径误差 + 勾选的遥测数值曲线，合成一块卡片。
+ * 数据由 diagnostics 统一采样，运行页固定显示时读的是同一份。
+ */
 import { useEffect, useRef } from 'preact/hooks';
 import { effect } from '@preact/signals';
 import type { ComponentChildren } from 'preact';
@@ -5,10 +9,8 @@ import {
   clearTelemetry, telemetryFields, telemetrySamples, telemetrySelected, telemetryTexts, telemetryTick,
   toggleTelemetryField,
 } from '../diagnostics';
-import {
-  drawTelemetryChart,
-  type NumericField,
-} from '../telemetryChart';
+import { drawTelemetryChart, type NumericField } from '../telemetryChart';
+import { ErrorChart } from './errorChart';
 import { PinToRun } from './pinToRun';
 import { S } from '../strings';
 
@@ -32,22 +34,23 @@ function SeriesChart({ field }: { field: NumericField }) {
   </div>;
 }
 
-export function TelemetryPanel({ pinnable = false, grab }: { pinnable?: boolean; grab?: ComponentChildren }) {
+export function CurvesPanel({ pinnable = false, grab }: { pinnable?: boolean; grab?: ComponentChildren }) {
   const fields = telemetryFields.value;
   const selected = telemetrySelected.value;
   const texts = telemetryTexts.value;
-  // 订阅采样计数以刷新最新值；Canvas 由各图的 effect 自行重绘。
+  // 订阅采样计数以刷新最新值；各 Canvas 由自己的 effect 重绘。
   telemetryTick.value;
 
-  return <section class="telemetry-panel" aria-label={S.telemetry.plot.title}>
+  return <section class="curves-panel" aria-label={S.telemetry.plot.title}>
     <div class="run-chart-head">
       <span class="panel-title">{grab}<strong>{S.telemetry.plot.title}</strong></span>
       <span class="run-chart-meta">
         <button type="button" class="link" onClick={clearTelemetry}>{S.telemetry.plot.clear}</button>
-        {pinnable && <PinToRun panel="telemetry" />}
+        {pinnable && <PinToRun panel="curves" />}
       </span>
     </div>
-    <div class="telemetry-body">
+    <div class="curves-body">
+      <ErrorChart />
       <p class="muted telemetry-hint">{S.telemetry.plot.hint}</p>
       {fields.length > 0 && <details class="telemetry-picker" open>
         <summary>{S.telemetry.plot.pick(selected.length)}</summary>
