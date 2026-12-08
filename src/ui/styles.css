@@ -450,9 +450,13 @@ button.nf-toggle:hover:not(:disabled) { background: none; color: var(--brand); }
 .run-main { height: 100%; min-height: 0; display: flex; background: var(--paper-2); }
 .run-map { position: relative; padding: 14px; }
 
-/* 指令试运行栏：宽屏是左侧栏，窄屏（见响应式）是抽屉 */
+/* 指令试运行 + 指令运行结果：宽屏是场地左侧并列两栏，窄屏（见响应式）是同一个抽屉 */
+.cmd-dock { flex: none; display: flex; min-height: 0; }
+.cmd-dock[hidden] { display: none; }
 .cmd-panel { flex: none; width: 288px; display: flex; flex-direction: column; min-height: 0; overflow: auto; background: var(--paper); border-right: 1px solid var(--line); }
-.cmd-panel[hidden] { display: none; }
+/* 结果栏只读运行记录，比输入栏窄一圈，给场地留出宽度 */
+.cmd-result { flex: none; width: 240px; display: flex; flex-direction: column; min-height: 0; overflow: auto; background: var(--paper); border-right: 1px solid var(--line); }
+.cmd-result-body { flex: 1; min-height: 0; padding: 0 14px 14px; }
 .cmd-body { flex: 1; display: flex; flex-direction: column; gap: 10px; padding: 0 14px 14px; }
 .cmd-note { margin: 0; font-size: 13px; }
 .cmd-filter { min-height: 34px; }
@@ -466,14 +470,13 @@ button.cmd-run { flex: none; display: inline-flex; align-items: center; gap: 4px
 .cmd-param label { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 6px; margin-bottom: 2px; font-size: 12px; }
 .cmd-param label span { color: var(--ink-3); font-family: var(--mono); font-size: 11px; white-space: nowrap; }
 .cmd-param input, .cmd-param select { min-height: 32px; padding: 3px 8px; font-size: 13px; }
-.cmd-log strong { font-size: 13px; font-weight: 650; }
-.cmd-log ol { list-style: none; margin: 4px 0 0; padding: 0; font-size: 12px; }
-.cmd-log li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 8px; padding: 5px 0; border-bottom: 1px solid var(--line); }
-.cmd-log li:last-child { border-bottom: 0; }
-.cmd-log li .mono { color: var(--ink-3); }
-.cmd-log li code { font-family: var(--mono); overflow-wrap: anywhere; }
-.cmd-log li em { grid-column: 2; font-style: normal; color: var(--bad-ink); }
-.cmd-log li[data-ok=true] em { color: var(--ok-ink); }
+.cmd-run-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.cmd-run-list li { display: grid; gap: 2px; padding: 6px 8px 6px 10px; border-radius: var(--radius-sm); background: var(--paper-2); border-left: 3px solid var(--bad); }
+.cmd-run-list li[data-ok=true] { border-left-color: var(--ok); }
+.cmd-run-list li .mono { font-size: 11.5px; color: var(--ink-3); }
+.cmd-run-list li code { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
+.cmd-run-list li em { font-style: normal; color: var(--bad-ink); }
+.cmd-run-list li[data-ok=true] em { color: var(--ok-ink); }
 button.cmd-toggle { position: absolute; top: 10px; left: 10px; z-index: 1; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 3px 10px; font-size: 13px; box-shadow: var(--shadow-1); }
 .run-map .field-svg { width: min(100cqw - 28px, 100cqh - 28px); height: min(100cqw - 28px, 100cqh - 28px); }
 .run-side { flex: none; width: 356px; background: var(--paper); border-left: 1px solid var(--line); padding: 14px; display: flex; flex-direction: column; gap: 12px; overflow: auto; }
@@ -625,9 +628,17 @@ body.dash-dragging * { cursor: grabbing !important; }
   .ed-hint { display: none; }
   .ed-field { padding-bottom: 14px; }
 }
-@media (max-width: 1100px) {
-  /* 放不下三栏：改成盖在场地上的抽屉，定位相对 .run，不随内容滚动；右侧控制区不被遮挡 */
-  .cmd-panel { position: absolute; top: 0; bottom: 0; left: 0; z-index: 5; width: min(320px, calc(100vw - 44px)); border-right: 0; box-shadow: var(--shadow-2); }
+@media (max-width: 1200px) {
+  /* 放不下四栏：指令栏与结果栏收成同一个盖在场地上的抽屉，上下排列；
+     抽屉相对 .run 定位，不随内容滚动，右侧控制区不被遮挡 */
+  .cmd-dock {
+    position: absolute; top: 0; bottom: 0; left: 0; z-index: 5; flex-direction: column;
+    width: min(320px, calc(100vw - 44px)); background: var(--paper); box-shadow: var(--shadow-2);
+  }
+  .cmd-dock > .cmd-panel { width: auto; flex: 1 1 0; border-right: 0; }
+  /* 结果栏按内容取高（最多 45%），剩下的高度全给指令栏；不压缩，
+     否则空状态那句提示会被裁掉半行 */
+  .cmd-result { width: auto; flex: 0 0 auto; max-height: 45%; border-right: 0; border-top: 1px solid var(--line); }
 }
 @media (max-height: 520px) and (min-width: 721px) {
   /* 矮屏把控制区压成一行，给下方遥测留出高度 */
@@ -667,7 +678,7 @@ body.dash-dragging * { cursor: grabbing !important; }
   button.stop { grid-column: auto; min-height: 44px; }
   .run-ctl button { min-height: 44px; }
   /* 抽屉止于吸底控制条上方（44 按钮 + 上下 8 内边距 + 1 边框），STOP 始终可点 */
-  .cmd-panel { bottom: calc(61px + env(safe-area-inset-bottom)); }
+  .cmd-dock { bottom: calc(61px + env(safe-area-inset-bottom)); }
 
   /* 对话框变为底部面板 */
   dialog { margin: auto 0 0; max-width: 100vw; border-radius: 20px 20px 0 0; padding-bottom: env(safe-area-inset-bottom); }

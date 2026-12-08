@@ -627,9 +627,17 @@ async function main() {
     await go('运行');
     check(await until(async () => await page.locator('.run-status').isVisible(), 'run pane visible'), '切回运行页');
     const panel = page.locator('#cmd-panel');
+    const result = page.locator('#cmd-result');
     const runBtn = (n: string) => page.getByRole('button', { name: `运行 ${n}`, exact: true });
     const field = (n: string, i: number) => page.locator(`[id="cmd-${n}-${i}"]`);
     check(await panel.isVisible() && (await panel.locator('.cmd-item').count()) === robot.commands.length, '宽屏默认展开指令栏并列出全部指令');
+    const panelBox = await panel.boundingBox();
+    const resultBox = await result.boundingBox();
+    check(await result.isVisible() && (await result.innerText()).includes('指令运行结果'),
+      '指令运行结果栏与指令试运行栏同时显示');
+    check(!!panelBox && !!resultBox && resultBox.x >= panelBox.x + panelBox.width - 2 && Math.abs(resultBox.y - panelBox.y) < 2,
+      '结果栏竖着并列在指令试运行栏右侧');
+    check((await result.innerText()).includes('运行指令后'), '未运行过指令时结果栏显示空状态');
     check(await runBtn('intakeOn').isDisabled() && (await panel.innerText()).includes('START'), '无活动 OpMode 时指令不可运行并提示 INIT/START');
 
     // 默认值自动填充：目录里的 paramDefaults 直接出现在输入框里
@@ -755,7 +763,7 @@ async function main() {
     await field('shoot', 1).fill('');
     check(await runBtn('shoot').isEnabled(), '带默认值的参数清空后仍可运行');
     await runBtn('shoot').dblclick();
-    check(await until(async () => (await panel.locator('.cmd-log li').first().innerText()).includes('已受理'), 'cmd accepted'), '运行结果显示已受理');
+    check(await until(async () => (await result.locator('.cmd-run-list li').first().innerText()).includes('已受理'), 'cmd accepted'), '运行结果显示已受理');
     await new Promise((r) => setTimeout(r, 300));
     const runs = () => robot.commandRuns.map((c) => `${c.name}(${c.args.join(',')})`);
     check(runs().join(' ') === 'shoot(3,0.8)', `双击只执行一次；留空的默认值补全、首尾空格去掉，参数不缺 (${runs().join(' ')})`);
@@ -815,12 +823,12 @@ async function main() {
     const cors = { 'Access-Control-Allow-Origin': '*' };
     await page.route('**/api/v2/commands/run', (r) => r.fulfill({ status: 404, headers: cors, contentType: 'application/json', body: '{"error":"not_found"}' }));
     await runBtn('intakeOn').click();
-    check(await until(async () => (await panel.locator('.cmd-log li').first().innerText()).includes('固件尚不支持'), 'unsupported'), '固件无端点时提示尚不支持');
+    check(await until(async () => (await result.locator('.cmd-run-list li').first().innerText()).includes('固件尚不支持'), 'unsupported'), '固件无端点时提示尚不支持');
     await page.unroute('**/api/v2/commands/run');
     // 响应丢失：指令可能已执行，必须提示先确认，不能当作失败引导重试
     await page.route('**/api/v2/commands/run', (r) => r.abort('connectionreset'));
     await runBtn('intakeOn').click();
-    check(await until(async () => (await panel.locator('.cmd-log li').first().innerText()).includes('可能已执行'), 'unknown'), '响应丢失时提示结果未知');
+    check(await until(async () => (await result.locator('.cmd-run-list li').first().innerText()).includes('可能已执行'), 'unknown'), '响应丢失时提示结果未知');
     await page.unroute('**/api/v2/commands/run');
 
     // 结束指令 OpMode，换路径类 OpMode：它在 RUNNING 时不接受手动指令

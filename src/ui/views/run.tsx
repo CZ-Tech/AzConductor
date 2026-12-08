@@ -32,8 +32,9 @@ export function RunView() {
   const [busy, setBusy] = useState(false);
   const [manualRoute, setManualRoute] = useState(settings.value.lastRunRoute);
   const [remoteNames, setRemoteNames] = useState<string[]>([]);
-  // 宽屏默认展开；窄屏是盖在场地上的抽屉，默认收起（断点同 styles.css）
-  const [cmdOpen, setCmdOpen] = useState(() => matchMedia('(min-width: 1101px)').matches);
+  // 宽屏默认展开；窄屏是盖在场地上的抽屉，默认收起（断点同 styles.css：
+  // 场地左侧两栏 + 右栏放不下时收成抽屉，所以断点在 1200px）
+  const [cmdOpen, setCmdOpen] = useState(() => matchMedia('(min-width: 1201px)').matches);
 
   // 已 INIT/RUNNING 的 OpMode 自动成为所选项
   useEffect(() => { if (opMode?.activeName) setSelected(opMode.activeName); }, [opMode?.activeName]);
